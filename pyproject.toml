@@ -17,9 +17,21 @@ classifiers = [
   "Programming Language :: Python :: 3.10",
   "Topic :: Multimedia :: Video"
 ]
-# CUDA/PyTorch packages are intentionally managed by the user. Their wheels
-# must match the installed CUDA, TensorRT, and VapourSynth environment.
-dependencies = []
+dependencies = [
+  "numpy>=2.5.5",
+  "VapourSynth>=82"
+]
+
+[project.optional-dependencies]
+# CUDA runtime without TensorRT. Install a PyTorch build matching the local CUDA runtime separately.
+cuda = [
+  "cupy-cuda12x>=14.2.0"
+]
+# CUDA runtime plus TensorRT. Torch-TensorRT must match the installed PyTorch/TensorRT build.
+tensorrt = [
+  "cupy-cuda12x>=14.2.0",
+  "tensorrt>=11.5.0"
+]
 
 [project.urls]
 "Homepage" = "https://github.com/HolyWu/vs-gmfss_fortuna"
