@@ -120,6 +120,10 @@ def gmfss_fortuna(
         raise vs.Error("gmfss_fortuna: TensorRT acceleration requires PyTorch 2.0 or newer")
 
     torch.set_float32_matmul_precision("high")
+    # GMFSS runs fixed padded tensor shapes for the lifetime of this clip.
+    # Let cuDNN benchmark convolution algorithms once and reuse the selected
+    # kernels rather than choosing a generic algorithm on every invocation.
+    torch.backends.cudnn.benchmark = True
 
     fp16 = clip.format.bits_per_sample == 16
     dtype = torch.half if fp16 else torch.float
