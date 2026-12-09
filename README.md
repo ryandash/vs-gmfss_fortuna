@@ -67,9 +67,7 @@ The `[tensorrt]` extra is deliberately empty: it marks the optional backend but 
 python -m pip install -U "vsgmfss-fortuna[tensorrt] @ git+https://github.com/ryandash/vs-gmfss_fortuna.git@tensorrt-standard"
 ```
 
-**Important:** Torch-TensorRT, TensorRT, CUDA, PyTorch, and Python versions must be mutually compatible. Install the standard Torch-TensorRT package and follow the [official installation guide](https://docs.pytorch.org/TensorRT/getting_started/installation.html). Verify the supported GPU architecture and CUDA/PyTorch versions before installing.
 
-Use the official Torch-TensorRT installation instructions for your CUDA and PyTorch versions. Avoid copying a nightly install command from another environment.
 
 
 ## Usage
