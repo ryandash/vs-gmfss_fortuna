@@ -11,9 +11,6 @@ import torch
 import torch.nn.functional as F
 import vapoursynth as vs
 from torch.nn import InstanceNorm2d
-from torch_tensorrt.fx import LowerSetting
-from torch_tensorrt.fx.lower import Lowerer
-from torch_tensorrt.fx.utils import LowerPrecision
 
 from .gmflow.transformer import FeatureTransformer
 from .GMFSS import GMFSS
@@ -132,6 +129,10 @@ def gmfss_fortuna(
     ph = math.ceil(clip.height / tmp) * tmp
 
     if trt:
+        from torch_tensorrt.fx import LowerSetting
+        from torch_tensorrt.fx.lower import Lowerer
+        from torch_tensorrt.fx.utils import LowerPrecision
+
         device_name = torch.cuda.get_device_name(device)
         trt_version = tensorrt.__version__
         dimensions = f"{pw}x{ph}"
