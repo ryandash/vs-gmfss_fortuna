@@ -9,7 +9,7 @@ The All-In-One GMFSS: Dedicated for Anime Video Frame Interpolation, based on [9
 - [PyTorch](https://pytorch.org/get-started/locally/)
 - [VapourSynth](https://github.com/vapoursynth/vapoursynth/releases)
 
-The default inference path uses PyTorch with CUDA acceleration. TensorRT-RTX is optional and is only required when `trt=True` is requested.
+The default inference path uses PyTorch with CUDA acceleration. Standard NVIDIA TensorRT (through Torch-TensorRT) is optional and is only required when `trt=True` is requested.
 
 ## Installation
 
@@ -29,21 +29,16 @@ Standard installation:
 python -m pip install -U "vsgmfss-fortuna @ git+https://github.com/ryandash/vs-gmfss_fortuna.git"
 ```
 
-With TensorRT-RTX:
+With standard TensorRT:
 
 ```powershell
-python -m pip install -U "vsgmfss-fortuna[tensorrt-rtx] @ git+https://github.com/ryandash/vs-gmfss_fortuna.git"
+python -m pip install -U "vsgmfss-fortuna[tensorrt] @ git+https://github.com/ryandash/vs-gmfss_fortuna.git"
 ```
 
-**Important:** Torch-TensorRT-RTX wheels are tightly coupled to specific PyTorch, CUDA, TensorRT-RTX, and Python versions. Do not assume that the latest release is compatible with your installed PyTorch or CUDA environment. Consult the [Torch-TensorRT-RTX documentation](https://docs.pytorch.org/TensorRT/getting_started/tensorrt_rtx.html) and verify compatibility before installing.
+**Important:** Torch-TensorRT, TensorRT, CUDA, PyTorch, and Python versions must be mutually compatible. Install the standard Torch-TensorRT package and follow the [official installation guide](https://docs.pytorch.org/TensorRT/getting_started/installation.html). Verify the supported GPU architecture and CUDA/PyTorch versions before installing.
 
-During development, the following command was used to install the nightly versions of PyTorch, TorchVision, and Torch-TensorRT-RTX:
+Use the official Torch-TensorRT installation instructions for your CUDA and PyTorch versions. Avoid copying a nightly install command from another environment.
 
-```powershell
-python -m pip install --pre torch torchvision torch_tensorrt_rtx --extra-index-url https://download.pytorch.org/whl/nightly/cu132
-```
-
-This is a development example, not a recommended universal installation command. The package versions and CUDA build must match your environment.
 
 ## Usage
 
@@ -61,7 +56,7 @@ clip = gmfss_fortuna(
 )
 ```
 
-Set `trt=True` if using TensorRT-RTX version
+Set `trt=True` to use standard TensorRT through Torch-TensorRT.
 
 Set `ensemble=True` to enable bidirectional IFNet ensemble when using the union model (`model=1`). It is disabled by default to preserve the original performance profile.
 
