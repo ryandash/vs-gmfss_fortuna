@@ -9,11 +9,12 @@ def single_head_full_attention(q, k, v):
     # q, k, v: [B, L, C]
     assert q.dim() == k.dim() == v.dim() == 3
 
-    scores = torch.matmul(q, k.permute(0, 2, 1)) / (q.size(2) ** .5)  # [B, L, L]
-    attn = torch.softmax(scores, dim=2)  # [B, L, L]
-    out = torch.matmul(attn, v)  # [B, L, C]
-
-    return out
+    # SDPA fuses QK^T, softmax, and AV. On supported NVIDIA GPUs this can
+    # dispatch to FlashAttention and avoid materializing the L x L attention
+    # matrix. It is mathematically equivalent to the original implementation.
+    return F.scaled_dot_product_attention(
+        q.unsqueeze(1), k.unsqueeze(1), v.unsqueeze(1), dropout_p=0.0
+    ).squeeze(1)
 
 
 def generate_shift_window_attn_mask(input_resolution, window_size_h, window_size_w,
@@ -68,8 +69,6 @@ def single_head_split_window_attention(q, k, v,
     k = k.view(b, h, w, c)
     v = v.view(b, h, w, c)
 
-    scale_factor = c ** 0.5
-
     if with_shift:
         assert attn_mask is not None  # compute once
         shift_size_h = window_size_h // 2
@@ -83,15 +82,19 @@ def single_head_split_window_attention(q, k, v,
     k = split_feature(k, num_splits=num_splits, channel_last=True)
     v = split_feature(v, num_splits=num_splits, channel_last=True)
 
-    scores = torch.matmul(q.view(b_new, -1, c), k.view(b_new, -1, c).permute(0, 2, 1)
-                          ) / scale_factor  # [B*K*K, H/K*W/K, H/K*W/K]
-
+    # Use fused scaled dot-product attention instead of explicitly creating
+    # the per-window attention matrix. The additive shifted-window mask is
+    # retained and cast to the query dtype for fused-kernel compatibility.
+    q = q.view(b_new, 1, -1, c)
+    k = k.view(b_new, 1, -1, c)
+    v = v.view(b_new, 1, -1, c)
+    mask = None
     if with_shift:
-        scores += attn_mask.repeat(b, 1, 1)
+        mask = attn_mask.repeat(b, 1, 1).unsqueeze(1).to(dtype=q.dtype)
 
-    attn = torch.softmax(scores, dim=-1)
-
-    out = torch.matmul(attn, v.view(b_new, -1, c))  # [B*K*K, H/K*W/K, C]
+    out = F.scaled_dot_product_attention(
+        q, k, v, attn_mask=mask, dropout_p=0.0
+    ).squeeze(1)
 
     out = merge_splits(out.view(b_new, h // num_splits, w // num_splits, c),
                        num_splits=num_splits, channel_last=True)  # [B, H, W, C]
