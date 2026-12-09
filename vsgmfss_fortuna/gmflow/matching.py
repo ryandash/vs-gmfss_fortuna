@@ -19,7 +19,10 @@ def global_correlation_softmax(feature0, feature1,
     if not return_prob:
         query = feature0.flatten(2).transpose(1, 2)
         key = feature1.flatten(2).transpose(1, 2)
-        value = grid
+        # Pad the 2D coordinate values to an 8-wide head dimension so CUDA
+        # fused-attention backends that require aligned value dimensions can
+        # be selected. The six padded channels are zero and are discarded.
+        value = F.pad(grid, (0, 6))
 
         if pred_bidir_flow:
             query = torch.cat((query, key), dim=0)
