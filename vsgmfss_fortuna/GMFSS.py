@@ -74,9 +74,9 @@ class GMFSS(nn.Module):
         trt_version = getattr(torch_tensorrt, "__version__", "unknown")
         tensorrt_version = getattr(tensorrt, "__version__", "unknown")
 
-        # FeatureNet is run one frame at a time to reduce peak activation
-        # memory. MetricNet operates at half input resolution; GridNet receives
-        # its four pyramid inputs at 1x, 1/2x, and 1/4x of that image.
+        # FeatureNet processes both source frames as a batch of two.
+        # MetricNet operates at half input resolution; GridNet receives its
+        # four pyramid inputs at 1x, 1/2x, and 1/4x of that image.
         h2, w2 = input_height // 2, input_width // 2
         h4, w4 = h2 // 2, w2 // 2
         h8, w8 = h4 // 2, w4 // 2
