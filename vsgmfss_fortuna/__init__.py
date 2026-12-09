@@ -58,7 +58,7 @@ def gmfss_fortuna(
     trt: bool = False,
     trt_max_workspace_size: int = 1 << 30,
     trt_optimization_level: int = 3,
-    trt_cache_path: str = model_dir,
+    trt_cache_dir: str = model_dir,
     model: int = 0,
     factor_num: int = 2,
     factor_den: int = 1,
@@ -78,7 +78,7 @@ def gmfss_fortuna(
     :param trt:                     Use TensorRT for high-performance inference.
     :param trt_max_workspace_size:  Maximum workspace size for TensorRT engine.
     :param trt_optimization_level:  TensorRT builder optimization level (0-5).
-    :param trt_cache_path:          Directory for TensorRT engine caches. Engines are built on first inference
+    :param trt_cache_dir:           Directory for TensorRT engine caches. Engines are built on first inference
                                     and reused for matching model settings, input dimensions, precision, and GPU.
     :param model:                   Model to use.
                                     0 = base model
@@ -180,7 +180,7 @@ def gmfss_fortuna(
             + f"_scale-{scale}"
             + f"_ensemble-{ensemble}"
         )
-        engine_cache_dir = os.path.join(os.path.realpath(trt_cache_path), cache_name)
+        engine_cache_dir = os.path.join(os.path.realpath(trt_cache_dir), cache_name)
         os.makedirs(engine_cache_dir, exist_ok=True)
 
         # Compilation is lazy: TensorRT partitions are built on the first
