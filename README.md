@@ -26,7 +26,7 @@ python -m pip install -U "cupy-cuda12x[ctk]"
 Standard installation:
 
 ```powershell
-python -m pip install -U "vsgmfss-fortuna @ git+https://github.com/ryandash/vs-gmfss_fortuna.git"
+python -m pip install -U "vsgmfss-fortuna @ git+https://github.com/ryandash/vs-gmfss_fortuna.git@tensorrt-standard"
 ```
 
 With standard TensorRT:
