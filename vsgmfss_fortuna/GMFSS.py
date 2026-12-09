@@ -81,8 +81,11 @@ class GMFSS(nn.Module):
         h4, w4 = h2 // 2, w2 // 2
         h8, w8 = h4 // 2, w4 // 2
         examples = {
+            # FeatureNet processes both source frames as one batch during
+            # inference. Build the engine for that batch size to reduce launch
+            # overhead and improve GPU utilization.
             "feat_ext": (
-                torch.randn((1, 3, input_height, input_width), device=device, dtype=dtype).contiguous(
+                torch.randn((2, 3, input_height, input_width), device=device, dtype=dtype).contiguous(
                     memory_format=torch.channels_last
                 ),
             ),
@@ -206,11 +209,12 @@ class GMFSS(nn.Module):
         self._tensorrt_compiled = True
 
     def reuse(self, img0, img1):
-        # Run FeatureNet sequentially for each frame. This keeps its
-        # intermediate activations at batch size 1 instead of batch size 2,
-        # reducing peak memory while preserving the same feature tensors.
-        feat_ext0 = self.feat_ext(img0)
-        feat_ext1 = self.feat_ext(img1)
+        # Both source frames are independent in FeatureNet, so process them
+        # together. This reduces per-layer launch overhead and gives the GPU a
+        # larger batch while preserving the same per-frame feature values.
+        feat_ext = self.feat_ext(torch.cat((img0, img1), dim=0))
+        feat_ext0 = tuple(feature[:1] for feature in feat_ext)
+        feat_ext1 = tuple(feature[1:] for feature in feat_ext)
 
         img0 = F.interpolate(img0, scale_factor = 0.5, mode="bilinear")
         img1 = F.interpolate(img1, scale_factor = 0.5, mode="bilinear")
