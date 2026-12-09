@@ -54,12 +54,12 @@ class GMFSS(nn.Module):
             return
 
         try:
-            import tensorrt_rtx  # noqa: F401
+            import tensorrt  # noqa: F401
             import torch_tensorrt
         except ImportError as exc:
             raise RuntimeError(
-                "TensorRT-RTX was requested, but its Python packages are missing. "
-                "Install the 'tensorrt-rtx' optional dependency."
+                "Standard TensorRT was requested, but its Python packages are missing. "
+                "Install the 'tensorrt' optional dependency."
             ) from exc
 
         import hashlib
@@ -72,7 +72,7 @@ class GMFSS(nn.Module):
         gpu_name = torch.cuda.get_device_name(device)
         capability = torch.cuda.get_device_capability(device)
         trt_version = getattr(torch_tensorrt, "__version__", "unknown")
-        rtx_version = getattr(tensorrt_rtx, "__version__", "unknown")
+        tensorrt_version = getattr(tensorrt, "__version__", "unknown")
 
         # FeatureNet is run one frame at a time to reduce peak activation
         # memory. MetricNet operates at half input resolution; GridNet receives
@@ -127,7 +127,7 @@ class GMFSS(nn.Module):
                 "compute_capability": capability,
                 "torch": torch.__version__,
                 "torch_tensorrt": trt_version,
-                "tensorrt_rtx": rtx_version,
+                "tensorrt": tensorrt_version,
                 "workspace_size": int(workspace_size),
                 "optimization_level": int(optimization_level),
             }
@@ -166,7 +166,7 @@ class GMFSS(nn.Module):
             compile_options = {
                 "workspace_size": int(workspace_size),
                 "optimization_level": int(optimization_level),
-                "num_avg_timing_iters": 1,
+                "num_avg_timing_iters": 4,
                 "enabled_precisions": {dtype},
             }
             compiled_component = torch_tensorrt.dynamo.compile(
