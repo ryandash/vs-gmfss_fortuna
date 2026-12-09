@@ -32,7 +32,7 @@ def global_correlation_softmax(feature0, feature1,
 
         correspondence = F.scaled_dot_product_attention(
             query.unsqueeze(1), key.unsqueeze(1), value.unsqueeze(1), dropout_p=0.0
-        ).squeeze(1).view(-1, h, w, 2).permute(0, 3, 1, 2)
+        ).squeeze(1)[..., :2].view(-1, h, w, 2).permute(0, 3, 1, 2)
         return correspondence - init_grid, None
 
     feature0 = feature0.view(b, c, -1).permute(0, 2, 1)
