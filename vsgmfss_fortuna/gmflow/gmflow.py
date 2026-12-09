@@ -140,7 +140,9 @@ class GMFlow(nn.Module):
 
             # correlation and softmax
             if corr_radius == -1:  # global matching
-                flow_pred = global_correlation_softmax(feature0, feature1, pred_bidir_flow)[0]
+                flow_pred = global_correlation_softmax(
+                    feature0, feature1, pred_bidir_flow, return_prob=False
+                )[0]
             else:  # local matching
                 flow_pred = local_correlation_softmax(feature0, feature1, corr_radius)[0]
 
