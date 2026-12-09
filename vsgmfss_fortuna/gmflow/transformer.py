@@ -371,9 +371,12 @@ class FeatureFlowAttention(nn.Module):
         # Fused attention avoids materializing the H*W by H*W score matrix.
         # The value dimension is only two (flow x/y), making this especially
         # useful for the global flow-propagation stage.
+        # Pad the two flow channels to an 8-wide value head for fused CUDA
+        # attention kernels; padded values are zero and do not affect x/y.
+        value = F.pad(value, (0, 6))
         out = F.scaled_dot_product_attention(
             query.unsqueeze(1), key.unsqueeze(1), value.unsqueeze(1), dropout_p=0.0
-        ).squeeze(1)  # [B, H*W, 2]
+        ).squeeze(1)[..., :2]  # [B, H*W, 2]
         out = out.view(b, h, w, value.size(-1)).permute(0, 3, 1, 2)  # [B, 2, H, W]
 
         return out
