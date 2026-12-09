@@ -15,7 +15,25 @@ The default inference path uses PyTorch with CUDA acceleration. Standard NVIDIA 
 
 Run the following commands using the Python interpreter bundled with your VapourSynth portable installation.
 
-First, install a CUDA-enabled version of PyTorch. Select the appropriate CUDA build for your system using the [official PyTorch installation selector](https://pytorch.org/get-started/locally/).
+### PyTorch (install this first)
+
+The recommended setup is a CUDA-enabled PyTorch wheel. The wheel is selected by its package index, not by changing the Python package name.
+
+For an RTX 50-series / Blackwell system, use a current CUDA 13.x build supported by your driver and the other packages. For example:
+
+```powershell
+python -m pip install -U torch --index-url https://download.pytorch.org/whl/cu132
+```
+
+Check the [official PyTorch installation selector](https://pytorch.org/get-started/locally/) for the current recommended CUDA build and version compatibility. Install PyTorch into the same Python environment used by VapourSynth, before installing this plugin.
+
+Users who intentionally want CPU-only PyTorch can instead install:
+
+```powershell
+python -m pip install -U torch --index-url https://download.pytorch.org/whl/cpu
+```
+
+The plugin's `torch` dependency does not force a CPU build; pip keeps an already-installed compatible CUDA build.
 
 Install CuPy for CUDA 12.x:
 
@@ -32,7 +50,7 @@ python -m pip install -U "vsgmfss-fortuna @ git+https://github.com/ryandash/vs-g
 With standard TensorRT:
 
 ```powershell
-python -m pip install -U "vsgmfss-fortuna[tensorrt] @ git+https://github.com/ryandash/vs-gmfss_fortuna.git"
+python -m pip install -U "vsgmfss-fortuna[tensorrt] @ git+https://github.com/ryandash/vs-gmfss_fortuna.git@tensorrt-standard"
 ```
 
 **Important:** Torch-TensorRT, TensorRT, CUDA, PyTorch, and Python versions must be mutually compatible. Install the standard Torch-TensorRT package and follow the [official installation guide](https://docs.pytorch.org/TensorRT/getting_started/installation.html). Verify the supported GPU architecture and CUDA/PyTorch versions before installing.
@@ -56,7 +74,7 @@ clip = gmfss_fortuna(
 )
 ```
 
-Set `trt=True` to use standard TensorRT through Torch-TensorRT.
+Set `trt=True` to use standard TensorRT through Torch-TensorRT. The standard TensorRT extra is optional; users who only want CUDA PyTorch can use the standard installation command.
 
 Set `ensemble=True` to enable bidirectional IFNet ensemble when using the union model (`model=1`). It is disabled by default to preserve the original performance profile.
 
