@@ -25,7 +25,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-tensorrt-rtx = ["torch-tensorrt-rtx"]
+tensorrt = ["torch-tensorrt"]
 
 [project.urls]
 "Homepage" = "https://github.com/HolyWu/vs-gmfss_fortuna"
