@@ -47,7 +47,21 @@ Standard installation:
 python -m pip install -U "vsgmfss-fortuna @ git+https://github.com/ryandash/vs-gmfss_fortuna.git@tensorrt-standard"
 ```
 
-With standard TensorRT:
+With standard TensorRT, first install a **matching CUDA/PyTorch/TensorRT stack**. For the CUDA 13.2 + PyTorch 2.15 Windows wheels, Torch-TensorRT publishes its matching wheel on the PyTorch package index; its release notes list TensorRT 11.4 as the matching TensorRT version:
+
+```powershell
+python -m pip install -U torch torchvision --index-url https://download.pytorch.org/whl/cu132
+python -m pip install -U torch-tensorrt --extra-index-url https://download.pytorch.org/whl/torch-tensorrt
+python -m pip install -U tensorrt-cu13==11.4.0.106
+```
+
+Then install the plugin **without asking pip to resolve the TensorRT stack again**:
+
+```powershell
+python -m pip install -U "vsgmfss-fortuna[tensorrt] @ git+https://github.com/ryandash/vs-gmfss_fortuna.git@tensorrt-standard"
+```
+
+The `[tensorrt]` extra is deliberately empty: it marks the optional backend but does not install or replace PyTorch, Torch-TensorRT, or TensorRT. This prevents pip from silently replacing a CUDA-enabled PyTorch build with an incompatible wheel. For other CUDA/PyTorch versions, select the corresponding compatible Torch-TensorRT and TensorRT versions from the [official installation guide](https://docs.pytorch.org/TensorRT/getting_started/installation.html).
 
 ```powershell
 python -m pip install -U "vsgmfss-fortuna[tensorrt] @ git+https://github.com/ryandash/vs-gmfss_fortuna.git@tensorrt-standard"
