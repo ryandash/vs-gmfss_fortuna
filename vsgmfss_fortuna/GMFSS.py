@@ -166,18 +166,19 @@ class GMFSS(nn.Module):
                 prepare_backwarp_grid(component_inputs[2])
 
             exported = torch.export.export(component, component_inputs)
+            # The Dynamo compiler is strongly typed: precision is inherited
+            # from the model and example-input dtypes. Torch-TensorRT 2.15+
+            # no longer accepts enabled_precisions or use_explicit_typing.
             compile_options = {
                 "workspace_size": int(workspace_size),
                 "optimization_level": int(optimization_level),
                 "num_avg_timing_iters": 4,
-                "enabled_precisions": {dtype},
             }
             compiled_component = torch_tensorrt.dynamo.compile(
                 exported,
                 component_inputs,
                 device=device,
                 min_block_size=1,
-                use_explicit_typing=True,
                 **compile_options,
             ).eval()
 
