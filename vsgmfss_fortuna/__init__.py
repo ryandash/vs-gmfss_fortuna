@@ -2,8 +2,6 @@ from __future__ import annotations
 
 import math
 import os
-import traceback
-from functools import partial
 from fractions import Fraction
 from threading import Lock
 
@@ -21,34 +19,8 @@ os.environ["CUDA_MODULE_LOADING"] = "LAZY"
 model_dir = os.path.join(os.path.dirname(os.path.realpath(__file__)), "models")
 
 
-# Torch-TensorRT creates its disk engine cache while parsing the backend
-# options. Set the default only during that call so each compiled instance
-# captures its own persistent cache directory.
-_trt_cache_lock = Lock()
-
-
-def _torch_tensorrt_backend_with_error_log(
-    gm, example_inputs, *, engine_cache_dir: str, **kwargs
-):
-    """Run Torch-TensorRT with a persistent per-model disk cache and log failures."""
-    try:
-        from torch_tensorrt.dynamo import _defaults as trt_defaults
-        from torch_tensorrt.dynamo.backend.backends import torch_tensorrt_backend
-
-        with _trt_cache_lock:
-            previous_cache_dir = trt_defaults.ENGINE_CACHE_DIR
-            try:
-                trt_defaults.ENGINE_CACHE_DIR = engine_cache_dir
-                return torch_tensorrt_backend(gm, example_inputs, **kwargs)
-            finally:
-                trt_defaults.ENGINE_CACHE_DIR = previous_cache_dir
-    except BaseException as exc:
-        log_dir = os.environ.get("TEMP", os.getcwd())
-        log_path = os.path.join(log_dir, "gmfss_fortuna_tensorrt_error.txt")
-        with open(log_path, "w", encoding="utf-8") as log_file:
-            log_file.write(f"Original exception: {type(exc).__name__}: {exc!r}\n\n")
-            log_file.write(traceback.format_exc())
-        raise
+# Serialize first-time AOT builds when multiple clips initialize concurrently.
+_trt_compile_lock = Lock()
 
 @torch.inference_mode()
 def gmfss_fortuna(
@@ -161,8 +133,6 @@ def gmfss_fortuna(
     ph = math.ceil(clip.height / tmp) * tmp
 
     if trt:
-        # Importing Torch-TensorRT registers its torch.compile backend.
-        # The Dynamo backend replaces the removed torch_tensorrt.fx Lowerer.
         import torch_tensorrt
 
         device_name = torch.cuda.get_device_name(device)
@@ -179,28 +149,61 @@ def gmfss_fortuna(
             + f"_optimization-{trt_optimization_level}"
             + f"_scale-{scale}"
             + f"_ensemble-{ensemble}"
+            + "_aot-v1"
         )
         engine_cache_dir = os.path.join(os.path.realpath(trt_cache_dir), cache_name)
         os.makedirs(engine_cache_dir, exist_ok=True)
+        engine_path = os.path.join(engine_cache_dir, "gmfss_fortuna.ep")
 
-        # Compilation is lazy: TensorRT partitions are built on the first
-        # inference call. Unsupported graph regions remain in regular PyTorch.
-        module = torch.compile(
-            module,
-            backend=partial(
-                _torch_tensorrt_backend_with_error_log,
-                engine_cache_dir=engine_cache_dir,
+        example_inputs = (
+            torch.zeros(
+                (1, 3, ph, pw),
+                dtype=dtype,
+                device=device,
+                memory_format=torch.channels_last,
             ),
-            dynamic=False,
-            options={
-                "workspace_size": trt_max_workspace_size,
-                "optimization_level": trt_optimization_level,
-                "min_block_size": 5,
-                "cache_built_engines": True,
-                "reuse_cached_engines": True,
-                "timing_cache_path": os.path.join(engine_cache_dir, "timing_cache.bin"),
-            },
+            torch.zeros(
+                (1, 3, ph, pw),
+                dtype=dtype,
+                device=device,
+                memory_format=torch.channels_last,
+            ),
+            torch.zeros((1,), dtype=dtype, device=device),
         )
+
+        with _trt_compile_lock:
+            if os.path.isfile(engine_path) and os.path.getsize(engine_path) > 0:
+                # Load the complete AOT-compiled graph and embedded TensorRT engines.
+                module = torch_tensorrt.load(engine_path).module().eval()
+            else:
+                # Compile eagerly so TensorRT engines can be serialized before
+                # VapourSynth starts requesting frames.
+                compiled_module = torch_tensorrt.compile(
+                    module,
+                    ir="dynamo",
+                    arg_inputs=example_inputs,
+                    enabled_precisions={dtype},
+                    workspace_size=trt_max_workspace_size,
+                    optimization_level=trt_optimization_level,
+                    min_block_size=5,
+                )
+
+                # Save to a temporary file first so an interrupted build cannot
+                # leave a partially written cache that looks valid.
+                temporary_engine_path = engine_path + ".tmp"
+                try:
+                    torch_tensorrt.save(
+                        compiled_module,
+                        temporary_engine_path,
+                        arg_inputs=example_inputs,
+                        output_format="exported_program",
+                    )
+                    os.replace(temporary_engine_path, engine_path)
+                finally:
+                    if os.path.exists(temporary_engine_path):
+                        os.remove(temporary_engine_path)
+
+                module = torch_tensorrt.load(engine_path).module().eval()
 
     if fps_num is not None and fps_den is not None:
         factor = Fraction(fps_num, fps_den) / clip.fps
