@@ -164,7 +164,6 @@ def gmfss_fortuna(
                 "min_block_size": 5,
                 "cache_built_engines": True,
                 "reuse_cached_engines": True,
-                "engine_cache_dir": engine_cache_dir,
             },
         )
 
