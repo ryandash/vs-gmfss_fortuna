@@ -47,9 +47,8 @@ def gmfss_fortuna(
     :param trt:                     Use TensorRT for high-performance inference.
     :param trt_max_workspace_size:  Maximum workspace size for TensorRT engine.
     :param trt_optimization_level:  TensorRT builder optimization level (0-5).
-    :param trt_cache_path:          Path for TensorRT engine file. Engine will be cached when it's built for the first
-                                    time. Note each engine is created for specific settings such as model path/name,
-                                    precision, workspace etc, and specific GPUs and it's not portable.
+    :param trt_cache_path:          Directory for TensorRT engine caches. Engines are built on first inference
+                                    and reused for matching model settings, input dimensions, precision, and GPU.
     :param model:                   Model to use.
                                     0 = base model
                                     1 = union model
