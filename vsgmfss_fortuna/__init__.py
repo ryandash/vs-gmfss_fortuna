@@ -156,18 +156,18 @@ def gmfss_fortuna(
         engine_path = os.path.join(engine_cache_dir, "gmfss_fortuna.ep")
 
         example_inputs = (
-            torch.zeros(
+            torch.empty(
                 (1, 3, ph, pw),
                 dtype=dtype,
                 device=device,
                 memory_format=torch.channels_last,
-            ),
-            torch.zeros(
+            ).zero_(),
+            torch.empty(
                 (1, 3, ph, pw),
                 dtype=dtype,
                 device=device,
                 memory_format=torch.channels_last,
-            ),
+            ).zero_(),
             torch.zeros((1,), dtype=dtype, device=device),
         )
 
