@@ -44,7 +44,7 @@ def gmfss_fortuna(
                                     RGBH performs inference in FP16 mode while RGBS performs inference in FP32 mode.
     :param device_index:            Device ordinal of the GPU.
     :param num_streams:             Number of CUDA streams to enqueue the kernels.
-    :param trt:                     Use optional Torch-TensorRT-RTX acceleration for selected network components.
+    :param trt:                     Use optional standard TensorRT acceleration through Torch-TensorRT for selected network components.
     :param trt_max_workspace_size:  Maximum TensorRT tactic workspace, in bytes, per compiled component.
     :param trt_cache_dir:           Optional directory for serialized TensorRT engine files, keyed by model, shape, dtype, GPU, and builder configuration.
     :param trt_optimization_level:  TensorRT builder optimization level, from 0 (fastest build) to 5 (longest build / potentially fastest engine).
@@ -150,7 +150,7 @@ def gmfss_fortuna(
                 optimization_level=trt_optimization_level,
             )
         except Exception as exc:
-            raise vs.Error(f"gmfss_fortuna: TensorRT-RTX setup failed: {exc}") from exc
+            raise vs.Error(f"gmfss_fortuna: TensorRT setup failed: {exc}") from exc
 
     if fps_num is not None and fps_den is not None:
         factor = Fraction(fps_num, fps_den) / clip.fps
