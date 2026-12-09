@@ -30,7 +30,7 @@ def _torch_tensorrt_backend_with_error_log(gm, example_inputs, **kwargs):
         log_dir = os.environ.get("TEMP", os.getcwd())
         log_path = os.path.join(log_dir, "gmfss_fortuna_tensorrt_error.txt")
         with open(log_path, "w", encoding="utf-8") as log_file:
-            log_file.write(f"Original exception: {type(exc).__name__}: {exc!r}\\n\\n")
+            log_file.write(f"Original exception: {type(exc).__name__}: {exc!r}\n\n")
             log_file.write(traceback.format_exc())
         raise
 
