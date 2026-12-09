@@ -3,6 +3,7 @@ from __future__ import annotations
 import math
 import os
 import traceback
+from functools import partial
 from fractions import Fraction
 from threading import Lock
 
@@ -20,12 +21,27 @@ os.environ["CUDA_MODULE_LOADING"] = "LAZY"
 model_dir = os.path.join(os.path.dirname(os.path.realpath(__file__)), "models")
 
 
-def _torch_tensorrt_backend_with_error_log(gm, example_inputs, **kwargs):
-    """Run Torch-TensorRT and preserve its original exception outside VapourSynth."""
+# Torch-TensorRT creates its disk engine cache while parsing the backend
+# options. Set the default only during that call so each compiled instance
+# captures its own persistent cache directory.
+_trt_cache_lock = Lock()
+
+
+def _torch_tensorrt_backend_with_error_log(
+    gm, example_inputs, *, engine_cache_dir: str, **kwargs
+):
+    """Run Torch-TensorRT with a persistent per-model disk cache and log failures."""
     try:
+        from torch_tensorrt.dynamo import _defaults as trt_defaults
         from torch_tensorrt.dynamo.backend.backends import torch_tensorrt_backend
 
-        return torch_tensorrt_backend(gm, example_inputs, **kwargs)
+        with _trt_cache_lock:
+            previous_cache_dir = trt_defaults.ENGINE_CACHE_DIR
+            try:
+                trt_defaults.ENGINE_CACHE_DIR = engine_cache_dir
+                return torch_tensorrt_backend(gm, example_inputs, **kwargs)
+            finally:
+                trt_defaults.ENGINE_CACHE_DIR = previous_cache_dir
     except BaseException as exc:
         log_dir = os.environ.get("TEMP", os.getcwd())
         log_path = os.path.join(log_dir, "gmfss_fortuna_tensorrt_error.txt")
@@ -33,7 +49,6 @@ def _torch_tensorrt_backend_with_error_log(gm, example_inputs, **kwargs):
             log_file.write(f"Original exception: {type(exc).__name__}: {exc!r}\n\n")
             log_file.write(traceback.format_exc())
         raise
-
 
 @torch.inference_mode()
 def gmfss_fortuna(
@@ -172,7 +187,10 @@ def gmfss_fortuna(
         # inference call. Unsupported graph regions remain in regular PyTorch.
         module = torch.compile(
             module,
-            backend=_torch_tensorrt_backend_with_error_log,
+            backend=partial(
+                _torch_tensorrt_backend_with_error_log,
+                engine_cache_dir=engine_cache_dir,
+            ),
             dynamic=False,
             options={
                 "workspace_size": trt_max_workspace_size,
@@ -180,6 +198,7 @@ def gmfss_fortuna(
                 "min_block_size": 5,
                 "cache_built_engines": True,
                 "reuse_cached_engines": True,
+                "timing_cache_path": os.path.join(engine_cache_dir, "timing_cache.bin"),
             },
         )
 
