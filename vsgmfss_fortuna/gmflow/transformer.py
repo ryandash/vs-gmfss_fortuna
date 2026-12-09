@@ -377,7 +377,7 @@ class FeatureFlowAttention(nn.Module):
         out = F.scaled_dot_product_attention(
             query.unsqueeze(1), key.unsqueeze(1), value.unsqueeze(1), dropout_p=0.0
         ).squeeze(1)[..., :2]  # [B, H*W, 2]
-        out = out.view(b, h, w, value.size(-1)).permute(0, 3, 1, 2)  # [B, 2, H, W]
+        out = out.view(b, h, w, 2).permute(0, 3, 1, 2)  # [B, 2, H, W]
 
         return out
 
