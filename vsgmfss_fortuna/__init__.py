@@ -182,7 +182,6 @@ def gmfss_fortuna(
                     module,
                     ir="dynamo",
                     arg_inputs=example_inputs,
-                    enabled_precisions={dtype},
                     workspace_size=trt_max_workspace_size,
                     optimization_level=trt_optimization_level,
                     min_block_size=5,
