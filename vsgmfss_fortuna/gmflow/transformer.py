@@ -1,3 +1,5 @@
+from functools import lru_cache
+
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
@@ -9,13 +11,17 @@ def single_head_full_attention(q, k, v):
     # q, k, v: [B, L, C]
     assert q.dim() == k.dim() == v.dim() == 3
 
-    scores = torch.matmul(q, k.permute(0, 2, 1)) / (q.size(2) ** .5)  # [B, L, L]
-    attn = torch.softmax(scores, dim=2)  # [B, L, L]
-    out = torch.matmul(attn, v)  # [B, L, C]
+    if hasattr(F, "scaled_dot_product_attention"):
+        return F.scaled_dot_product_attention(
+            q.unsqueeze(1), k.unsqueeze(1), v.unsqueeze(1), dropout_p=0.0
+        ).squeeze(1)
 
-    return out
+    scores = torch.matmul(q, k.permute(0, 2, 1)) / (q.size(2) ** .5)
+    attn = torch.softmax(scores, dim=2)
+    return torch.matmul(attn, v)
 
 
+@lru_cache(maxsize=32)
 def generate_shift_window_attn_mask(input_resolution, window_size_h, window_size_w,
                                     shift_size_h, shift_size_w, device=torch.device('cuda')):
     # Ref: https://github.com/microsoft/Swin-Transformer/blob/main/models/swin_transformer.py
@@ -83,15 +89,27 @@ def single_head_split_window_attention(q, k, v,
     k = split_feature(k, num_splits=num_splits, channel_last=True)
     v = split_feature(v, num_splits=num_splits, channel_last=True)
 
-    scores = torch.matmul(q.view(b_new, -1, c), k.view(b_new, -1, c).permute(0, 2, 1)
-                          ) / scale_factor  # [B*K*K, H/K*W/K, H/K*W/K]
+    q_windows = q.view(b_new, -1, c)
+    k_windows = k.view(b_new, -1, c)
+    v_windows = v.view(b_new, -1, c)
 
-    if with_shift:
-        scores += attn_mask.repeat(b, 1, 1)
-
-    attn = torch.softmax(scores, dim=-1)
-
-    out = torch.matmul(attn, v.view(b_new, -1, c))  # [B*K*K, H/K*W/K, C]
+    if hasattr(F, "scaled_dot_product_attention"):
+        attention_mask = None
+        if with_shift:
+            attention_mask = attn_mask.repeat(b, 1, 1).unsqueeze(1).to(dtype=q.dtype)
+        out = F.scaled_dot_product_attention(
+            q_windows.unsqueeze(1),
+            k_windows.unsqueeze(1),
+            v_windows.unsqueeze(1),
+            attn_mask=attention_mask,
+            dropout_p=0.0,
+        ).squeeze(1)
+    else:
+        scores = torch.matmul(q_windows, k_windows.permute(0, 2, 1)) / scale_factor
+        if with_shift:
+            scores += attn_mask.repeat(b, 1, 1)
+        attn = torch.softmax(scores, dim=-1)
+        out = torch.matmul(attn, v_windows)
 
     out = merge_splits(out.view(b_new, h // num_splits, w // num_splits, c),
                        num_splits=num_splits, channel_last=True)  # [B, H, W, C]
