@@ -47,8 +47,8 @@ class GMFSS(nn.Module):
         else:
             imgf0 = img0
             imgf1 = img1
-        flow01 = self.flownet(imgf0, imgf1)
-        flow10 = self.flownet(imgf1, imgf0)
+        flows = self.flownet(imgf0, imgf1, pred_bidir_flow=True)
+        flow01, flow10 = flows.chunk(2, dim=0)
         if self.scale != 1.0:
             flow01 = F.interpolate(flow01, scale_factor = 1. / self.scale, mode="bilinear") / self.scale
             flow10 = F.interpolate(flow10, scale_factor = 1. / self.scale, mode="bilinear") / self.scale
