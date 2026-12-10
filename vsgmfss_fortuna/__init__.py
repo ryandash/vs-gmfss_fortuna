@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import math
 import os
 import traceback
@@ -58,7 +59,7 @@ def _model_weights_fingerprint(model_type: str) -> str:
         path = os.path.join(model_dir, name)
         stat = os.stat(path)
         fingerprint.append(f"{name}:{stat.st_size}:{stat.st_mtime_ns}")
-    return str(abs(hash("|".join(fingerprint))))
+    return hashlib.sha256("|".join(fingerprint).encode("utf-8")).hexdigest()[:16]
 
 
 def _load_or_compile_tensorrt_model(
