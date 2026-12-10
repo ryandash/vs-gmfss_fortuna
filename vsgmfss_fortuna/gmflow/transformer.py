@@ -418,10 +418,16 @@ class FeatureFlowAttention(nn.Module):
         flow_window = flow_window.view(b, 2, kernel_size ** 2, h, w).permute(
             0, 3, 4, 2, 1).reshape(b * h * w, kernel_size ** 2, 2)  # [B*H*W, (2R+1)^2, 2]
 
-        scores = torch.matmul(feature0_reshape, feature0_window) / (c ** 0.5)  # [B*H*W, 1, (2R+1)^2]
+        if hasattr(F, "scaled_dot_product_attention"):
+            query = feature0_reshape.unsqueeze(1)
+            key = feature0_window.permute(0, 2, 1).unsqueeze(1)
+            value = flow_window.unsqueeze(1)
+            out = F.scaled_dot_product_attention(
+                query, key, value, dropout_p=0.0
+            ).squeeze(1).squeeze(1)
+        else:
+            scores = torch.matmul(feature0_reshape, feature0_window) / (c ** 0.5)
+            prob = torch.softmax(scores, dim=-1)
+            out = torch.matmul(prob, flow_window).squeeze(1)
 
-        prob = torch.softmax(scores, dim=-1)
-
-        out = torch.matmul(prob, flow_window).view(b, h, w, 2).permute(0, 3, 1, 2).contiguous()  # [B, 2, H, W]
-
-        return out
+        return out.view(b, h, w, 2).permute(0, 3, 1, 2).contiguous()
