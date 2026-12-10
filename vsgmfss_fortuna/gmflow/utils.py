@@ -1,5 +1,3 @@
-from functools import lru_cache
-
 import torch
 
 from .position import PositionEmbeddingSine
@@ -66,33 +64,34 @@ def normalize_img(img0, img1):
     return img0, img1
 
 
-@lru_cache(maxsize=32)
-def _cached_position_embedding(height, width, feature_channels, device, dtype):
+def _position_embedding(height, width, feature_channels, device, dtype):
+    # Build this tensor inside the traced graph. Caching a device tensor here
+    # makes torch.export lift it as a constant, which TensorRT cannot always
+    # materialize from a FakeTensor.
     reference = torch.empty(
         (1, feature_channels, height, width),
-        device=torch.device(device),
+        device=device,
         dtype=dtype,
     )
-    position = PositionEmbeddingSine(num_pos_feats=feature_channels // 2)(reference)
-    return position.detach()
+    return PositionEmbeddingSine(num_pos_feats=feature_channels // 2)(reference)
 
 
 def feature_add_position(feature0, feature1, attn_splits, feature_channels):
     if attn_splits > 1:  # add position in split windows
         feature0_splits = split_feature(feature0, num_splits=attn_splits)
         feature1_splits = split_feature(feature1, num_splits=attn_splits)
-        position = _cached_position_embedding(
+        position = _position_embedding(
             feature0_splits.shape[-2], feature0_splits.shape[-1],
-            feature_channels, str(feature0.device), feature0.dtype,
+            feature_channels, feature0.device, feature0.dtype,
         )
         feature0_splits = feature0_splits + position
         feature1_splits = feature1_splits + position
         feature0 = merge_splits(feature0_splits, num_splits=attn_splits)
         feature1 = merge_splits(feature1_splits, num_splits=attn_splits)
     else:
-        position = _cached_position_embedding(
+        position = _position_embedding(
             feature0.shape[-2], feature0.shape[-1],
-            feature_channels, str(feature0.device), feature0.dtype,
+            feature_channels, feature0.device, feature0.dtype,
         )
         feature0 = feature0 + position
         feature1 = feature1 + position
