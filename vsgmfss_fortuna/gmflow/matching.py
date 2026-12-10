@@ -21,18 +21,24 @@ def global_correlation_softmax(feature0, feature1,
     correlation = correlation.view(b, h * w, h * w)  # [B, H*W, H*W]
 
     if pred_bidir_flow:
-        correlation = torch.cat((correlation, correlation.permute(0, 2, 1)), dim=0)  # [2*B, H*W, H*W]
-        init_grid = init_grid.repeat(2, 1, 1, 1)  # [2*B, 2, H, W]
-        grid = grid.repeat(2, 1, 1)  # [2*B, H*W, 2]
-        b = b * 2
+        # Reuse the same correlation allocation for both directions. Computing
+        # the two softmaxes sequentially avoids materializing a 2B correlation
+        # tensor and keeps peak temporary memory lower than concatenating the
+        # correlation with its transpose.
+        prob = F.softmax(correlation, dim=-1)
+        correspondence_fwd = torch.matmul(prob, grid).view(b, h, w, 2).permute(0, 3, 1, 2)
+        flow_fwd = correspondence_fwd - init_grid
+        del prob, correspondence_fwd
 
-    prob = F.softmax(correlation, dim=-1)  # [B, H*W, H*W]
+        prob = F.softmax(correlation.transpose(1, 2), dim=-1)
+        correspondence_bwd = torch.matmul(prob, grid).view(b, h, w, 2).permute(0, 3, 1, 2)
+        flow_bwd = correspondence_bwd - init_grid
+        flow = torch.cat((flow_fwd, flow_bwd), dim=0)
+        return flow, None
 
-    correspondence = torch.matmul(prob, grid).view(b, h, w, 2).permute(0, 3, 1, 2)  # [B, 2, H, W]
-
-    # when predicting bidirectional flow, flow is the concatenation of forward flow and backward flow
+    prob = F.softmax(correlation, dim=-1)
+    correspondence = torch.matmul(prob, grid).view(b, h, w, 2).permute(0, 3, 1, 2)
     flow = correspondence - init_grid
-
     return flow, prob
 
 
