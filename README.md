@@ -3,7 +3,6 @@ The All-In-One GMFSS: Dedicated for Anime Video Frame Interpolation, based on ht
 
 
 ## Dependencies
-
 The package provides two optional dependency groups:
 
 - **CUDA (without TensorRT):** PyTorch and CuPy with CUDA support.
@@ -33,7 +32,6 @@ For ease of installation on Windows, you can download the 7z file on [Releases](
 
 
 ## Installation
-
 For the standard CUDA path:
 
 ```bash
@@ -48,13 +46,33 @@ pip install -U "vsgmfss_fortuna[tensorrt]"
 
 
 ## Usage
+
+The following example enables TensorRT and static-frame detection:
+
 ```python
+import os
+import tempfile
+
 from vsgmfss_fortuna import gmfss_fortuna
 
-ret = gmfss_fortuna(clip)
+clip = gmfss_fortuna(
+    clip,
+    trt=True,
+    model=1,
+    scale=1.0,
+    sc=True,
+    sc_threshold=0.15,
+    trt_max_workspace_size=4 * 1024**3,
+    trt_optimization_level=5,
+    trt_cache_dir=os.path.join(tempfile.gettempdir(), "GMFSS_Fortuna", "TensorRT"),
+    fast_static=True,
+    similarity_threshold=0.98,
+    similarity_tolerance=0.02,
+    detection_stride=8,
+)
 ```
 
-Set `trt=True` to enable TensorRT. See `__init__.py` for the description of the parameters.
+The TensorRT cache path above uses the system temporary directory. Temporary files may be removed by Windows or by cleanup utilities, in which case TensorRT artifacts will need to be compiled again. For a cache that should persist between sessions, use a stable directory instead (or leave `trt_cache_dir` unset to use the default cache location).
 
 ### Persistent TensorRT model artifacts
 
