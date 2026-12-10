@@ -47,7 +47,7 @@ pip install -U "vsgmfss_fortuna[tensorrt]"
 
 ## Usage
 
-The following example enables TensorRT and static-frame detection:
+The following example uses CUDA PyTorch without TensorRT by default. To enable TensorRT, set `trt=True` as shown in the inline comment. See `__init__.py` for descriptions of the parameters.
 
 ```python
 import os
@@ -60,7 +60,7 @@ clip = gmfss_fortuna(
     trt=False,  # Set trt=True to enable TensorRT. See __init__.py for parameter descriptions.
     model=1,
     scale=1.0,
-    sc=True,
+    sc=False,
     sc_threshold=0.15,
     trt_max_workspace_size=4 * 1024**3,
     trt_optimization_level=5,
