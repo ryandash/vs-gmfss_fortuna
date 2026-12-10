@@ -139,7 +139,7 @@ def gmfss_fortuna(
     :param trt:                     Use TensorRT for high-performance inference.
     :param trt_max_workspace_size:  Maximum workspace size for TensorRT engine.
     :param trt_optimization_level:  TensorRT builder optimization level (0-5).
-    :param trt_cache_dir:           Directory for TensorRT engine caches. Defaults to the per-user cache directory;
+    :param trt_cache_dir:           Directory for serialized TensorRT model artifacts. Defaults to the per-user cache directory;
                                     GMFSS_FORTUNA_TRT_CACHE_DIR can override it.
     :param trt_cache_size:          Maximum TensorRT engine-cache size in bytes (default: 10 GiB).
     :param model:                   Model to use.
