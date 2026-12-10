@@ -84,20 +84,46 @@ def _load_or_compile_tensorrt_model(
     timing_cache_path = os.path.join(engine_cache_dir, "timing_cache.bin")
 
     try:
-        compiled = torch_tensorrt.compile(
-            module,
-            ir="dynamo",
-            arg_inputs=example_inputs,
-            workspace_size=trt_max_workspace_size,
-            optimization_level=trt_optimization_level,
-            min_block_size=5,
-            immutable_weights=False,
-            cache_built_engines=True,
-            reuse_cached_engines=True,
-            engine_cache_dir=engine_cache_dir,
-            engine_cache_size=trt_cache_size,
-            timing_cache_path=timing_cache_path,
-        )
+        # Torch-TensorRT's mapped-file guard assumes every non-meta, non-wrapper
+        # tensor exposes a real storage pointer. Recent PyTorch export builds can
+        # pass FakeTensor and FunctionalTensor values into this guard, for which
+        # untyped_storage().data_ptr() is intentionally unavailable. These
+        # synthetic tensors cannot refer to mmap-backed checkpoint storage, so
+        # exclude them while retaining the original check for real tensors.
+        from torch._subclasses.fake_tensor import is_fake
+        from torch_tensorrt.dynamo.tools import weight_mapping
+        from torch_tensorrt.dynamo.lowering.passes import _aten_lowering_pass
+
+        original_weight_check = weight_mapping.raise_if_mapped_files_changed
+        original_lowering_check = _aten_lowering_pass.raise_if_mapped_files_changed
+
+        def _check_real_mapped_weights(tensors):
+            return original_weight_check(
+                tensor
+                for tensor in tensors
+                if not is_fake(tensor) and not torch._is_functional_tensor(tensor)
+            )
+
+        weight_mapping.raise_if_mapped_files_changed = _check_real_mapped_weights
+        _aten_lowering_pass.raise_if_mapped_files_changed = _check_real_mapped_weights
+        try:
+            compiled = torch_tensorrt.compile(
+                module,
+                ir="dynamo",
+                arg_inputs=example_inputs,
+                workspace_size=trt_max_workspace_size,
+                optimization_level=trt_optimization_level,
+                min_block_size=5,
+                immutable_weights=False,
+                cache_built_engines=True,
+                reuse_cached_engines=True,
+                engine_cache_dir=engine_cache_dir,
+                engine_cache_size=trt_cache_size,
+                timing_cache_path=timing_cache_path,
+            )
+        finally:
+            weight_mapping.raise_if_mapped_files_changed = original_weight_check
+            _aten_lowering_pass.raise_if_mapped_files_changed = original_lowering_check
 
         temporary_path = model_path + ".tmp"
         torch_tensorrt.save(compiled, temporary_path, arg_inputs=example_inputs)
