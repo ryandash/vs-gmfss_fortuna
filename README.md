@@ -58,7 +58,7 @@ Set `trt=True` to enable TensorRT. See `__init__.py` for the description of the 
 
 ### Persistent TensorRT engine cache
 
-When `trt=True`, compiled TensorRT engines are saved to disk and reused on later runs. The first run for a particular model, resolution, precision, GPU, and compilation configuration still builds the engines; subsequent runs with matching settings load the cached engines instead.
+When `trt=True`, compiled TensorRT engines are saved to disk and reused on later runs. The first run for a particular model, resolution, precision, GPU, and compilation configuration still builds the engines; subsequent runs with matching settings load the cached engines instead of rebuilding them. PyTorch still performs its graph capture and partitioning work when a process starts, but a cache hit skips the expensive TensorRT engine build.
 
 By default, the cache is stored in the current user's cache directory:
 
