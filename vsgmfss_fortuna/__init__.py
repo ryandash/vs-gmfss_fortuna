@@ -2,20 +2,16 @@ from __future__ import annotations
 
 import math
 import os
+import traceback
+from functools import partial
 from fractions import Fraction
 from threading import Lock
 
 import numpy as np
-import tensorrt
 import torch
 import torch.nn.functional as F
 import vapoursynth as vs
-from torch.nn import InstanceNorm2d
-from torch_tensorrt.fx import LowerSetting
-from torch_tensorrt.fx.lower import Lowerer
-from torch_tensorrt.fx.utils import LowerPrecision
 
-from .gmflow.transformer import FeatureTransformer
 from .GMFSS import GMFSS
 
 __version__ = "1.0.0"
@@ -25,6 +21,35 @@ os.environ["CUDA_MODULE_LOADING"] = "LAZY"
 model_dir = os.path.join(os.path.dirname(os.path.realpath(__file__)), "models")
 
 
+# Torch-TensorRT creates its disk engine cache while parsing the backend
+# options. Set the default only during that call so each compiled instance
+# captures its own persistent cache directory.
+_trt_cache_lock = Lock()
+
+
+def _torch_tensorrt_backend_with_error_log(
+    gm, example_inputs, *, engine_cache_dir: str, **kwargs
+):
+    """Run Torch-TensorRT with a persistent per-model disk cache and log failures."""
+    try:
+        from torch_tensorrt.dynamo import _defaults as trt_defaults
+        from torch_tensorrt.dynamo.backend.backends import torch_tensorrt_backend
+
+        with _trt_cache_lock:
+            previous_cache_dir = trt_defaults.ENGINE_CACHE_DIR
+            try:
+                trt_defaults.ENGINE_CACHE_DIR = engine_cache_dir
+                return torch_tensorrt_backend(gm, example_inputs, **kwargs)
+            finally:
+                trt_defaults.ENGINE_CACHE_DIR = previous_cache_dir
+    except BaseException as exc:
+        log_dir = os.environ.get("TEMP", os.getcwd())
+        log_path = os.path.join(log_dir, "gmfss_fortuna_tensorrt_error.txt")
+        with open(log_path, "w", encoding="utf-8") as log_file:
+            log_file.write(f"Original exception: {type(exc).__name__}: {exc!r}\n\n")
+            log_file.write(traceback.format_exc())
+        raise
+
 @torch.inference_mode()
 def gmfss_fortuna(
     clip: vs.VideoNode,
@@ -32,7 +57,8 @@ def gmfss_fortuna(
     num_streams: int = 1,
     trt: bool = False,
     trt_max_workspace_size: int = 1 << 30,
-    trt_cache_path: str = model_dir,
+    trt_optimization_level: int = 3,
+    trt_cache_dir: str = model_dir,
     model: int = 0,
     factor_num: int = 2,
     factor_den: int = 1,
@@ -51,9 +77,9 @@ def gmfss_fortuna(
     :param num_streams:             Number of CUDA streams to enqueue the kernels.
     :param trt:                     Use TensorRT for high-performance inference.
     :param trt_max_workspace_size:  Maximum workspace size for TensorRT engine.
-    :param trt_cache_path:          Path for TensorRT engine file. Engine will be cached when it's built for the first
-                                    time. Note each engine is created for specific settings such as model path/name,
-                                    precision, workspace etc, and specific GPUs and it's not portable.
+    :param trt_optimization_level:  TensorRT builder optimization level (0-5).
+    :param trt_cache_dir:           Directory for TensorRT engine caches. Engines are built on first inference
+                                    and reused for matching model settings, input dimensions, precision, and GPU.
     :param model:                   Model to use.
                                     0 = base model
                                     1 = union model
@@ -80,6 +106,9 @@ def gmfss_fortuna(
 
     if not torch.cuda.is_available():
         raise vs.Error("gmfss_fortuna: CUDA is not available")
+
+    if trt_optimization_level not in range(6):
+        raise vs.Error("gmfss_fortuna: trt_optimization_level must be between 0 and 5")
 
     if num_streams < 1:
         raise vs.Error("gmfss_fortuna: num_streams must be at least 1")
@@ -132,49 +161,46 @@ def gmfss_fortuna(
     ph = math.ceil(clip.height / tmp) * tmp
 
     if trt:
+        # Importing Torch-TensorRT registers its torch.compile backend.
+        # The Dynamo backend replaces the removed torch_tensorrt.fx Lowerer.
+        import torch_tensorrt
+
         device_name = torch.cuda.get_device_name(device)
-        trt_version = tensorrt.__version__
         dimensions = f"{pw}x{ph}"
         precision = "fp16" if fp16 else "fp32"
-        trt_engine_path = os.path.join(
-            os.path.realpath(trt_cache_path),
-            (
-                f"gmfss_fortuna-{model_type}"
-                + f"_{device_name}"
-                + f"_trt-{trt_version}"
-                + f"_{dimensions}"
-                + f"_{precision}"
-                + f"_workspace-{trt_max_workspace_size}"
-                + f"_scale-{scale}"
-                + f"_ensemble-{ensemble}"
-                + ".pt"
-            ),
+        cache_name = (
+            f"gmfss_fortuna-{model_type}"
+            + f"_{device_name}"
+            + f"_torch-{torch.__version__}"
+            + f"_torchtrt-{torch_tensorrt.__version__}"
+            + f"_{dimensions}"
+            + f"_{precision}"
+            + f"_workspace-{trt_max_workspace_size}"
+            + f"_optimization-{trt_optimization_level}"
+            + f"_scale-{scale}"
+            + f"_ensemble-{ensemble}"
         )
+        engine_cache_dir = os.path.join(os.path.realpath(trt_cache_dir), cache_name)
+        os.makedirs(engine_cache_dir, exist_ok=True)
 
-        if not os.path.isfile(trt_engine_path):
-            lower_setting = LowerSetting(
-                lower_precision=LowerPrecision.FP16 if fp16 else LowerPrecision.FP32,
-                min_acc_module_size=1,
-                leaf_module_list={FeatureTransformer, InstanceNorm2d},
-                max_workspace_size=trt_max_workspace_size,
-                dynamic_batch=False,
-                tactic_sources=1 << int(tensorrt.TacticSource.EDGE_MASK_CONVOLUTIONS)
-                | 1 << int(tensorrt.TacticSource.JIT_CONVOLUTIONS),
-            )
-            lowerer = Lowerer.create(lower_setting=lower_setting)
-            module = lowerer(
-                module,
-                [
-                    torch.zeros((1, 3, ph, pw), dtype=dtype, device=device).to(memory_format=torch.channels_last),
-                    torch.zeros((1, 3, ph, pw), dtype=dtype, device=device).to(memory_format=torch.channels_last),
-                    torch.zeros((1,), dtype=dtype, device=device),
-                ],
-            )
-            torch.save(module, trt_engine_path)
-
-        del module
-        torch.cuda.empty_cache()
-        module = [torch.load(trt_engine_path) for _ in range(num_streams)]
+        # Compilation is lazy: TensorRT partitions are built on the first
+        # inference call. Unsupported graph regions remain in regular PyTorch.
+        module = torch.compile(
+            module,
+            backend=partial(
+                _torch_tensorrt_backend_with_error_log,
+                engine_cache_dir=engine_cache_dir,
+            ),
+            dynamic=False,
+            options={
+                "workspace_size": trt_max_workspace_size,
+                "optimization_level": trt_optimization_level,
+                "min_block_size": 5,
+                "cache_built_engines": True,
+                "reuse_cached_engines": True,
+                "timing_cache_path": os.path.join(engine_cache_dir, "timing_cache.bin"),
+            },
+        )
 
     if fps_num is not None and fps_den is not None:
         factor = Fraction(fps_num, fps_den) / clip.fps
@@ -206,10 +232,7 @@ def gmfss_fortuna(
 
             timestep = torch.tensor([remainder / factor_num], dtype=dtype, device=device)
 
-            if trt:
-                output = module[local_index](img0, img1, timestep)
-            else:
-                output = module(img0, img1, timestep)
+            output = module(img0, img1, timestep)
 
             output = F.interpolate(output, (clip.height, clip.width), mode="bilinear")
             return tensor_to_frame(output, f[0].copy())

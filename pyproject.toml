@@ -18,12 +18,19 @@ classifiers = [
   "Topic :: Multimedia :: Video"
 ]
 dependencies = [
-  "cupy-cuda11x>=12.0.0",
-  "numpy>=1.24.2",
-  "tensorrt>=8.6.0",
-  "torch>=1.13.1",
-  "torch-tensorrt-fx-only>=1.4.0.dev0",
-  "VapourSynth>=55"
+  "numpy>=2.5.5",
+  "VapourSynth>=82"
+]
+
+[project.optional-dependencies]
+# CUDA runtime without TensorRT. Install a PyTorch build matching the local CUDA runtime separately.
+cuda = [
+  "cupy-cuda12x>=14.2.0"
+]
+# CUDA runtime plus TensorRT. Torch-TensorRT must match the installed PyTorch/TensorRT build.
+tensorrt = [
+  "cupy-cuda12x>=14.2.0",
+  "tensorrt>=11.5.0"
 ]
 
 [project.urls]
