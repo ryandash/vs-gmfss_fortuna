@@ -125,8 +125,16 @@ def _load_or_compile_tensorrt_model(
             weight_mapping.raise_if_mapped_files_changed = original_weight_check
             _aten_lowering_pass.raise_if_mapped_files_changed = original_lowering_check
 
-        temporary_path = model_path + ".tmp"
-        torch_tensorrt.save(compiled, temporary_path, arg_inputs=example_inputs)
+        # Large TensorRT engines can contain serialized constants larger than 4 GiB.
+        # Pickle protocol 2 (the torch.export default in this environment) cannot
+        # encode those strings; protocol 4 supports 64-bit lengths.
+        temporary_path = model_path + ".tmp.pt2"
+        torch_tensorrt.save(
+            compiled,
+            temporary_path,
+            arg_inputs=example_inputs,
+            pickle_protocol=4,
+        )
         os.replace(temporary_path, model_path)
         return compiled
     except BaseException as exc:
