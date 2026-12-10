@@ -55,7 +55,7 @@ def local_correlation_softmax(feature0, feature1, local_radius,
     window_grid = generate_window_grid(-local_radius, local_radius,
                                        -local_radius, local_radius,
                                        local_h, local_w, device=feature0.device).to(feature0.dtype)  # [2R+1, 2R+1, 2]
-    window_grid = window_grid.reshape(-1, 2).repeat(b, 1, 1, 1)  # [B, 1, (2R+1)^2, 2]
+    window_grid = window_grid.reshape(1, 1, -1, 2).expand(b, 1, -1, 2)  # [B, 1, (2R+1)^2, 2]
     sample_coords = coords.unsqueeze(-2) + window_grid  # [B, H*W, (2R+1)^2, 2]
 
     sample_coords_softmax = sample_coords
