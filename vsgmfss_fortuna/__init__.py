@@ -21,27 +21,26 @@ os.environ["CUDA_MODULE_LOADING"] = "LAZY"
 model_dir = os.path.join(os.path.dirname(os.path.realpath(__file__)), "models")
 
 
-# Torch-TensorRT creates its disk engine cache while parsing the backend
-# options. Set the default only during that call so each compiled instance
-# captures its own persistent cache directory.
-_trt_cache_lock = Lock()
+def _default_trt_cache_dir() -> str:
+    """Return a writable, persistent per-user cache directory."""
+    override = os.environ.get("GMFSS_FORTUNA_TRT_CACHE_DIR")
+    if override:
+        return os.path.abspath(os.path.expandvars(os.path.expanduser(override)))
+
+    if os.name == "nt":
+        base_dir = os.environ.get("LOCALAPPDATA") or os.path.expanduser("~")
+    else:
+        base_dir = os.environ.get("XDG_CACHE_HOME") or os.path.join(os.path.expanduser("~"), ".cache")
+
+    return os.path.join(base_dir, "GMFSS_Fortuna", "TensorRT")
 
 
-def _torch_tensorrt_backend_with_error_log(
-    gm, example_inputs, *, engine_cache_dir: str, **kwargs
-):
-    """Run Torch-TensorRT with a persistent per-model disk cache and log failures."""
+def _torch_tensorrt_backend_with_error_log(gm, example_inputs, **kwargs):
+    """Run Torch-TensorRT and save a diagnostic log if compilation fails."""
     try:
-        from torch_tensorrt.dynamo import _defaults as trt_defaults
         from torch_tensorrt.dynamo.backend.backends import torch_tensorrt_backend
 
-        with _trt_cache_lock:
-            previous_cache_dir = trt_defaults.ENGINE_CACHE_DIR
-            try:
-                trt_defaults.ENGINE_CACHE_DIR = engine_cache_dir
-                return torch_tensorrt_backend(gm, example_inputs, **kwargs)
-            finally:
-                trt_defaults.ENGINE_CACHE_DIR = previous_cache_dir
+        return torch_tensorrt_backend(gm, example_inputs, **kwargs)
     except BaseException as exc:
         log_dir = os.environ.get("TEMP", os.getcwd())
         log_path = os.path.join(log_dir, "gmfss_fortuna_tensorrt_error.txt")
@@ -58,7 +57,8 @@ def gmfss_fortuna(
     trt: bool = False,
     trt_max_workspace_size: int = 1 << 30,
     trt_optimization_level: int = 3,
-    trt_cache_dir: str = model_dir,
+    trt_cache_dir: str | None = None,
+    trt_cache_size: int = 10 * 1024**3,
     model: int = 0,
     factor_num: int = 2,
     factor_den: int = 1,
@@ -78,8 +78,9 @@ def gmfss_fortuna(
     :param trt:                     Use TensorRT for high-performance inference.
     :param trt_max_workspace_size:  Maximum workspace size for TensorRT engine.
     :param trt_optimization_level:  TensorRT builder optimization level (0-5).
-    :param trt_cache_dir:           Directory for TensorRT engine caches. Engines are built on first inference
-                                    and reused for matching model settings, input dimensions, precision, and GPU.
+    :param trt_cache_dir:           Directory for TensorRT engine caches. Defaults to the per-user cache directory;
+                                    GMFSS_FORTUNA_TRT_CACHE_DIR can override it.
+    :param trt_cache_size:          Maximum TensorRT engine cache size in bytes (default: 10 GiB).
     :param model:                   Model to use.
                                     0 = base model
                                     1 = union model
@@ -109,6 +110,9 @@ def gmfss_fortuna(
 
     if trt_optimization_level not in range(6):
         raise vs.Error("gmfss_fortuna: trt_optimization_level must be between 0 and 5")
+
+    if trt_cache_size < 1:
+        raise vs.Error("gmfss_fortuna: trt_cache_size must be at least 1 byte")
 
     if num_streams < 1:
         raise vs.Error("gmfss_fortuna: num_streams must be at least 1")
@@ -163,16 +167,27 @@ def gmfss_fortuna(
     if trt:
         # Importing Torch-TensorRT registers its torch.compile backend.
         # The Dynamo backend replaces the removed torch_tensorrt.fx Lowerer.
+        import tensorrt
         import torch_tensorrt
 
         device_name = torch.cuda.get_device_name(device)
+        safe_device_name = "".join(
+            char if char.isalnum() or char in "._-" else "_" for char in device_name
+        )
+        compute_capability = "".join(str(value) for value in torch.cuda.get_device_capability(device))
         dimensions = f"{pw}x{ph}"
         precision = "fp16" if fp16 else "fp32"
+        cache_root = os.path.abspath(
+            os.path.expandvars(os.path.expanduser(trt_cache_dir or _default_trt_cache_dir()))
+        )
         cache_name = (
             f"gmfss_fortuna-{model_type}"
-            + f"_{device_name}"
+            + f"_{safe_device_name}"
+            + f"_cc-{compute_capability}"
             + f"_torch-{torch.__version__}"
             + f"_torchtrt-{torch_tensorrt.__version__}"
+            + f"_trt-{tensorrt.__version__}"
+            + f"_cuda-{torch.version.cuda or 'unknown'}"
             + f"_{dimensions}"
             + f"_{precision}"
             + f"_workspace-{trt_max_workspace_size}"
@@ -180,17 +195,15 @@ def gmfss_fortuna(
             + f"_scale-{scale}"
             + f"_ensemble-{ensemble}"
         )
-        engine_cache_dir = os.path.join(os.path.realpath(trt_cache_dir), cache_name)
+        engine_cache_dir = os.path.join(cache_root, cache_name)
         os.makedirs(engine_cache_dir, exist_ok=True)
 
-        # Compilation is lazy: TensorRT partitions are built on the first
-        # inference call. Unsupported graph regions remain in regular PyTorch.
+        # Torch-TensorRT's disk cache stores serialized engines and reloads
+        # matching engines on later runs, avoiding another TensorRT build.
+        # torch.compile remains lazy, so this happens on the first inference.
         module = torch.compile(
             module,
-            backend=partial(
-                _torch_tensorrt_backend_with_error_log,
-                engine_cache_dir=engine_cache_dir,
-            ),
+            backend=_torch_tensorrt_backend_with_error_log,
             dynamic=False,
             options={
                 "workspace_size": trt_max_workspace_size,
@@ -198,6 +211,8 @@ def gmfss_fortuna(
                 "min_block_size": 5,
                 "cache_built_engines": True,
                 "reuse_cached_engines": True,
+                "engine_cache_dir": engine_cache_dir,
+                "engine_cache_size": trt_cache_size,
                 "timing_cache_path": os.path.join(engine_cache_dir, "timing_cache.bin"),
             },
         )
