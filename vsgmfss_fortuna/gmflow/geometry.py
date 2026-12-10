@@ -1,24 +1,27 @@
+from functools import lru_cache
+
 import torch
 import torch.nn.functional as F
 
 
-def coords_grid(b, h, w, homogeneous=False, device=None):
-    y, x = torch.meshgrid(torch.arange(h), torch.arange(w), indexing='ij')  # [H, W]
-
+@lru_cache(maxsize=32)
+def _cached_coords_grid(h, w, homogeneous, device):
+    device = torch.device(device)
+    y, x = torch.meshgrid(
+        torch.arange(h, device=device),
+        torch.arange(w, device=device),
+        indexing='ij',
+    )
     stacks = [x, y]
-
     if homogeneous:
-        ones = torch.ones_like(x)  # [H, W]
-        stacks.append(ones)
+        stacks.append(torch.ones_like(x))
+    return torch.stack(stacks, dim=0).float().unsqueeze(0)
 
-    grid = torch.stack(stacks, dim=0).float()  # [2, H, W] or [3, H, W]
 
-    grid = grid[None].repeat(b, 1, 1, 1)  # [B, 2, H, W] or [B, 3, H, W]
-
-    if device is not None:
-        grid = grid.to(device)
-
-    return grid
+def coords_grid(b, h, w, homogeneous=False, device=None):
+    cache_device = str(torch.device(device)) if device is not None else "cpu"
+    grid = _cached_coords_grid(h, w, homogeneous, cache_device)
+    return grid.expand(b, -1, -1, -1)
 
 
 def generate_window_grid(h_min, h_max, w_min, w_max, len_h, len_w, device=None):
