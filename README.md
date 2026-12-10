@@ -55,3 +55,16 @@ ret = gmfss_fortuna(clip)
 ```
 
 Set `trt=True` to enable TensorRT. See `__init__.py` for the description of the parameters.
+
+### Persistent TensorRT engine cache
+
+When `trt=True`, compiled TensorRT engines are saved to disk and reused on later runs. The first run for a particular model, resolution, precision, GPU, and compilation configuration still builds the engines; subsequent runs with matching settings load the cached engines instead.
+
+By default, the cache is stored in the current user's cache directory:
+
+- **Windows:** `%LOCALAPPDATA%\GMFSS_Fortuna\TensorRT`
+- **Linux/macOS:** `~/.cache/GMFSS_Fortuna/TensorRT` (or `$XDG_CACHE_HOME/GMFSS_Fortuna/TensorRT` when set)
+
+Set the `GMFSS_FORTUNA_TRT_CACHE_DIR` environment variable to choose a different cache root, or pass `trt_cache_dir` to `gmfss_fortuna()`. The cache is separated by model, resolution, precision, GPU compute capability, and relevant software versions/settings. The default maximum cache size is 10 GiB; change it with `trt_cache_size` (bytes).
+
+The disk engine cache only applies to `trt=True`. With `trt=False`, inference runs through CUDA PyTorch and there are no TensorRT engines to persist.
