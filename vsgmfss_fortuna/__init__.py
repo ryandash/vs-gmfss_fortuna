@@ -208,6 +208,7 @@ def gmfss_fortuna(
                 "workspace_size": trt_max_workspace_size,
                 "optimization_level": trt_optimization_level,
                 "min_block_size": 5,
+                "immutable_weights": False,
                 "cache_built_engines": True,
                 "reuse_cached_engines": True,
                 "engine_cache_dir": engine_cache_dir,
