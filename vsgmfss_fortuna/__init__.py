@@ -39,7 +39,7 @@ def _write_tensorrt_error_log(exc: BaseException) -> str:
     log_dir = os.environ.get("TEMP", os.getcwd())
     log_path = os.path.join(log_dir, "gmfss_fortuna_tensorrt_error.txt")
     with open(log_path, "w", encoding="utf-8") as log_file:
-        log_file.write(f"Original exception: {type(exc).__name__}: {exc!r}\\n\\n")
+        log_file.write(f"Original exception: {type(exc).__name__}: {exc!r}\n\n")
         log_file.write(traceback.format_exc())
     return log_path
 
@@ -111,7 +111,6 @@ def _load_or_compile_tensorrt_model(
         ) from exc
 
 
-@torch.inference_mode()
 def gmfss_fortuna(
     clip: vs.VideoNode,
     device_index: int | None = None,
