@@ -2,29 +2,55 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
+from torch._subclasses.fake_tensor import is_fake
+
 from .gmflow.geometry import forward_backward_consistency_check
 from .util import MyPReLU
 
 torch.fx.wrap('backwarp')
 torch.fx.wrap('forward_backward_consistency_check')
 
+backwarp_tenGrid = {}
+
+
 def backwarp(tenIn, tenflow):
-    # Build the normalized sampling grid from the current input tensors.
-    # A module-global cache can retain FakeTensors created during torch.export;
-    # those become lifted constants and cannot be materialized by TensorRT's
-    # weight converter. arange is supported by Torch-TensorRT's Dynamo frontend.
-    height, width = tenflow.shape[2], tenflow.shape[3]
-    tenHor = torch.arange(width, dtype=tenflow.dtype, device=tenflow.device)
-    tenHor = (tenHor * (2.0 / (width - 1)) - 1.0).view(1, 1, 1, -1)
-    tenHor = tenHor.expand(1, 1, height, width)
-    tenVer = torch.arange(height, dtype=tenflow.dtype, device=tenflow.device)
-    tenVer = (tenVer * (2.0 / (height - 1)) - 1.0).view(1, 1, -1, 1)
-    tenVer = tenVer.expand(1, 1, height, width)
-    tenGrid = torch.cat([tenHor, tenVer], 1)
+    key = str(tenflow.shape)
+    if is_fake(tenflow):
+        # Build the original linspace grid without retaining FakeTensors globally.
+        tenHor = torch.linspace(
+            start=-1.0, end=1.0, steps=tenflow.shape[3],
+            dtype=tenflow.dtype, device=tenflow.device
+        ).view(1, 1, 1, -1).repeat(1, 1, tenflow.shape[2], 1)
+        tenVer = torch.linspace(
+            start=-1.0, end=1.0, steps=tenflow.shape[2],
+            dtype=tenflow.dtype, device=tenflow.device
+        ).view(1, 1, -1, 1).repeat(1, 1, 1, tenflow.shape[3])
+        tenGrid = torch.cat([tenHor, tenVer], 1)
+    else:
+        if key not in backwarp_tenGrid:
+            tenHor = torch.linspace(
+                start=-1.0, end=1.0, steps=tenflow.shape[3],
+                dtype=tenflow.dtype, device=tenflow.device
+            ).view(1, 1, 1, -1).repeat(1, 1, tenflow.shape[2], 1)
+            tenVer = torch.linspace(
+                start=-1.0, end=1.0, steps=tenflow.shape[2],
+                dtype=tenflow.dtype, device=tenflow.device
+            ).view(1, 1, -1, 1).repeat(1, 1, 1, tenflow.shape[3])
+            backwarp_tenGrid[key] = torch.cat([tenHor, tenVer], 1)
+        tenGrid = backwarp_tenGrid[key]
 
-    tenflow = torch.cat([tenflow[:, 0:1, :, :] / ((tenIn.shape[3] - 1.0) / 2.0), tenflow[:, 1:2, :, :] / ((tenIn.shape[2] - 1.0) / 2.0)], 1)
+    tenflow = torch.cat([
+        tenflow[:, 0:1, :, :] / ((tenIn.shape[3] - 1.0) / 2.0),
+        tenflow[:, 1:2, :, :] / ((tenIn.shape[2] - 1.0) / 2.0),
+    ], 1)
 
-    return torch.nn.functional.grid_sample(input=tenIn, grid=(tenGrid + tenflow).permute(0, 2, 3, 1), mode='bilinear', padding_mode='zeros', align_corners=True)
+    return torch.nn.functional.grid_sample(
+        input=tenIn,
+        grid=(tenGrid + tenflow).permute(0, 2, 3, 1),
+        mode='bilinear',
+        padding_mode='zeros',
+        align_corners=True
+    )
 
 
 class MetricNet(nn.Module):
