@@ -39,7 +39,7 @@ def _write_tensorrt_error_log(exc: BaseException) -> str:
     log_dir = os.environ.get("TEMP", os.getcwd())
     log_path = os.path.join(log_dir, "gmfss_fortuna_tensorrt_error.txt")
     with open(log_path, "w", encoding="utf-8") as log_file:
-        log_file.write(f"Original exception: {type(exc).__name__}: {exc!r}\n\n")
+        log_file.write(f"Original exception: {type(exc).__name__}: {exc!r}\\n\\n")
         log_file.write(traceback.format_exc())
     return log_path
 
@@ -163,6 +163,10 @@ def gmfss_fortuna(
     ensemble: bool = False,
     sc: bool = True,
     sc_threshold: float | None = None,
+    fast_static: bool = True,
+    similarity_threshold: float = 0.98,
+    similarity_tolerance: float = 0.02,
+    detection_stride: int = 8,
 ) -> vs.VideoNode:
     """The All-In-One GMFSS: Dedicated for Anime Video Frame Interpolation
 
@@ -190,6 +194,10 @@ def gmfss_fortuna(
     :param sc:                      Avoid interpolating frames over scene changes.
     :param sc_threshold:            Threshold for scene change detection. Must be between 0.0 and 1.0.
                                     Leave it None if the clip already has _SceneChangeNext properly set.
+    :param fast_static:             Use CPU frame blending instead of GMFSS when frames are nearly identical.
+    :param similarity_threshold:   Fraction of sampled pixels that must be within similarity_tolerance (0.0-1.0).
+    :param similarity_tolerance:   Maximum per-pixel RGB difference for a pixel to count as similar (0.0-1.0).
+    :param detection_stride:        Sample every Nth pixel in each dimension for similarity detection.
     """
     if not isinstance(clip, vs.VideoNode):
         raise vs.Error("gmfss_fortuna: this is not a clip")
@@ -237,6 +245,15 @@ def gmfss_fortuna(
 
     if scale not in [0.25, 0.5, 1.0, 2.0, 4.0]:
         raise vs.Error("gmfss_fortuna: scale must be 0.25, 0.5, 1.0, 2.0, or 4.0")
+
+    if not 0.0 <= similarity_threshold <= 1.0:
+        raise vs.Error("gmfss_fortuna: similarity_threshold must be between 0.0 and 1.0")
+
+    if not 0.0 <= similarity_tolerance <= 1.0:
+        raise vs.Error("gmfss_fortuna: similarity_tolerance must be between 0.0 and 1.0")
+
+    if detection_stride < 1:
+        raise vs.Error("gmfss_fortuna: detection_stride must be at least 1")
 
     torch.set_float32_matmul_precision("high")
 
@@ -327,6 +344,11 @@ def gmfss_fortuna(
         if remainder == 0 or (sc and f[0].props.get("_SceneChangeNext")):
             return f[0]
 
+        if fast_static and frames_are_similar(
+            f[0], f[1], similarity_threshold, similarity_tolerance, detection_stride
+        ):
+            return blend_frames(f[0], f[1], remainder / factor_num)
+
         nonlocal index
         with index_lock:
             index = (index + 1) % num_streams
@@ -355,6 +377,80 @@ def gmfss_fortuna(
         clip1 = clip1.std.SelectEvery(cycle=factor_den, offsets=0)
 
     return clip0.std.FrameEval(lambda n: clip0.std.ModifyFrame([clip0, clip1], inference), clip_src=[clip0, clip1])
+
+
+def frames_are_similar(
+    frame0: vs.VideoFrame,
+    frame1: vs.VideoFrame,
+    threshold: float,
+    tolerance: float,
+    stride: int,
+) -> bool:
+    """Compare sampled RGB pixels in bounded row chunks to limit temporary memory."""
+    planes0 = [np.asarray(frame0[plane]) for plane in range(3)]
+    planes1 = [np.asarray(frame1[plane]) for plane in range(3)]
+
+    height = planes0[0].shape[0]
+    width = planes0[0].shape[1]
+    sampled_width = (width + stride - 1) // stride
+    sampled_height = (height + stride - 1) // stride
+    total_pixels = sampled_width * sampled_height
+    if total_pixels == 0:
+        return False
+
+    similar_pixels = 0
+    chunk_rows = 64
+    for y in range(0, height, stride * chunk_rows):
+        y_end = min(y + stride * chunk_rows, height)
+        sample0 = planes0[0][y:y_end:stride, ::stride]
+        sample1 = planes1[0][y:y_end:stride, ::stride]
+        similar = np.less_equal(np.abs(sample0.astype(np.float32) - sample1.astype(np.float32)), tolerance)
+
+        for plane in (1, 2):
+            sample0 = planes0[plane][y:y_end:stride, ::stride]
+            sample1 = planes1[plane][y:y_end:stride, ::stride]
+            np.logical_and(
+                similar,
+                np.less_equal(
+                    np.abs(sample0.astype(np.float32) - sample1.astype(np.float32)),
+                    tolerance,
+                ),
+                out=similar,
+            )
+
+        similar_pixels += np.count_nonzero(similar)
+
+    return similar_pixels / total_pixels >= threshold
+
+
+blend_lock = Lock()
+
+
+def blend_frames(
+    frame0: vs.VideoFrame,
+    frame1: vs.VideoFrame,
+    timestep: float,
+) -> vs.VideoFrame:
+    """Blend frames serially in bounded row chunks to avoid concurrent frame-buffer access."""
+    with blend_lock:
+        output = frame0.copy()
+        weight0 = 1.0 - timestep
+        weight1 = timestep
+        chunk_rows = 64
+
+        for plane in range(3):
+            source0 = np.asarray(frame0[plane])
+            source1 = np.asarray(frame1[plane])
+            destination = np.asarray(output[plane])
+
+            for y in range(0, source0.shape[0], chunk_rows):
+                y_end = min(y + chunk_rows, source0.shape[0])
+                blended = source0[y:y_end].astype(np.float32)
+                blended *= weight0
+                blended += source1[y:y_end].astype(np.float32) * weight1
+                np.copyto(destination[y:y_end], blended, casting="unsafe")
+
+        return output
 
 
 def sc_detect(clip: vs.VideoNode, threshold: float) -> vs.VideoNode:
