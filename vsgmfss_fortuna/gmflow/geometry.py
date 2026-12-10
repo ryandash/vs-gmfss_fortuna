@@ -24,6 +24,7 @@ def coords_grid(b, h, w, homogeneous=False, device=None):
     return grid.expand(b, -1, -1, -1)
 
 
+@lru_cache(maxsize=16)
 def generate_window_grid(h_min, h_max, w_min, w_max, len_h, len_w, device=None):
     assert device is not None
 
