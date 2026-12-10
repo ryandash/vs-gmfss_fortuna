@@ -163,6 +163,10 @@ def gmfss_fortuna(
     ensemble: bool = False,
     sc: bool = True,
     sc_threshold: float | None = None,
+    fast_static: bool = True,
+    similarity_threshold: float = 0.98,
+    similarity_tolerance: float = 0.02,
+    detection_stride: int = 8,
 ) -> vs.VideoNode:
     """The All-In-One GMFSS: Dedicated for Anime Video Frame Interpolation
 
@@ -190,6 +194,10 @@ def gmfss_fortuna(
     :param sc:                      Avoid interpolating frames over scene changes.
     :param sc_threshold:            Threshold for scene change detection. Must be between 0.0 and 1.0.
                                     Leave it None if the clip already has _SceneChangeNext properly set.
+    :param fast_static:             Use CPU frame blending instead of GMFSS when frames are nearly identical.
+    :param similarity_threshold:   Fraction of sampled pixels that must be within similarity_tolerance (0.0-1.0).
+    :param similarity_tolerance:   Maximum per-pixel RGB difference for a pixel to count as similar (0.0-1.0).
+    :param detection_stride:        Sample every Nth pixel in each dimension for similarity detection.
     """
     if not isinstance(clip, vs.VideoNode):
         raise vs.Error("gmfss_fortuna: this is not a clip")
@@ -237,6 +245,15 @@ def gmfss_fortuna(
 
     if scale not in [0.25, 0.5, 1.0, 2.0, 4.0]:
         raise vs.Error("gmfss_fortuna: scale must be 0.25, 0.5, 1.0, 2.0, or 4.0")
+
+    if not 0.0 <= similarity_threshold <= 1.0:
+        raise vs.Error("gmfss_fortuna: similarity_threshold must be between 0.0 and 1.0")
+
+    if not 0.0 <= similarity_tolerance <= 1.0:
+        raise vs.Error("gmfss_fortuna: similarity_tolerance must be between 0.0 and 1.0")
+
+    if detection_stride < 1:
+        raise vs.Error("gmfss_fortuna: detection_stride must be at least 1")
 
     torch.set_float32_matmul_precision("high")
 
@@ -327,6 +344,11 @@ def gmfss_fortuna(
         if remainder == 0 or (sc and f[0].props.get("_SceneChangeNext")):
             return f[0]
 
+        if fast_static and frames_are_similar(
+            f[0], f[1], similarity_threshold, similarity_tolerance, detection_stride
+        ):
+            return blend_frames(f[0], f[1], remainder / factor_num)
+
         nonlocal index
         with index_lock:
             index = (index + 1) % num_streams
@@ -355,6 +377,42 @@ def gmfss_fortuna(
         clip1 = clip1.std.SelectEvery(cycle=factor_den, offsets=0)
 
     return clip0.std.FrameEval(lambda n: clip0.std.ModifyFrame([clip0, clip1], inference), clip_src=[clip0, clip1])
+
+
+def frames_are_similar(
+    frame0: vs.VideoFrame,
+    frame1: vs.VideoFrame,
+    threshold: float,
+    tolerance: float,
+    stride: int,
+) -> bool:
+    """Compare a sparse RGB sample; threshold is the fraction of similar pixels."""
+    planes0 = [np.asarray(frame0[plane])[::stride, ::stride] for plane in range(3)]
+    planes1 = [np.asarray(frame1[plane])[::stride, ::stride] for plane in range(3)]
+    sample0 = np.stack(planes0, axis=-1).astype(np.float32, copy=False)
+    sample1 = np.stack(planes1, axis=-1).astype(np.float32, copy=False)
+    per_pixel_difference = np.max(np.abs(sample0 - sample1), axis=-1)
+    similarity = np.count_nonzero(per_pixel_difference <= tolerance) / per_pixel_difference.size
+    return similarity >= threshold
+
+
+def blend_frames(
+    frame0: vs.VideoFrame,
+    frame1: vs.VideoFrame,
+    timestep: float,
+) -> vs.VideoFrame:
+    """Create a linear-light-value blend in the clip's existing RGB representation."""
+    output = frame0.copy()
+    for plane in range(3):
+        source0 = np.asarray(frame0[plane])
+        source1 = np.asarray(frame1[plane])
+        destination = np.asarray(output[plane])
+        blended = (
+            source0.astype(np.float32) * (1.0 - timestep)
+            + source1.astype(np.float32) * timestep
+        )
+        np.copyto(destination, blended, casting="unsafe")
+    return output
 
 
 def sc_detect(clip: vs.VideoNode, threshold: float) -> vs.VideoNode:
