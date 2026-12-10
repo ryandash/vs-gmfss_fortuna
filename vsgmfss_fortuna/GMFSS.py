@@ -10,7 +10,6 @@ from .IFNet_HDv3 import IFNet
 from .MetricNet import MetricNet
 from .softsplat import softsplat as warp
 
-torch.fx.wrap('warp')
 
 
 class GMFSS(nn.Module):

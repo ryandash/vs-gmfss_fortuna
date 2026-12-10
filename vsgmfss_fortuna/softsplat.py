@@ -260,7 +260,7 @@ def softsplat(tenIn:torch.Tensor, tenFlow:torch.Tensor, tenMetric:torch.Tensor, 
 
     # end
 
-    tenOut = softsplat_func.apply(tenIn, tenFlow)
+    tenOut = _softsplat_forward_op(tenIn, tenFlow)
 
     if strMode.split('-')[0] in ['avg', 'linear', 'soft']:
         tenNormalize = tenOut[:, -1:, :, :]
@@ -539,3 +539,16 @@ class softsplat_func(torch.autograd.Function):
         return tenIngrad, tenFlowgrad
     # end
 # end
+
+
+# Keep the CuPy implementation opaque to torch.export. TensorRT can compile
+# the surrounding PyTorch graph while this custom inference op remains a
+# registered PyTorch operation with a FakeTensor shape implementation.
+@torch.library.custom_op("gmfss_fortuna::softsplat_forward", mutates_args=())
+def _softsplat_forward_op(ten_in: torch.Tensor, ten_flow: torch.Tensor) -> torch.Tensor:
+    return softsplat_func.apply(ten_in, ten_flow)
+
+
+@_softsplat_forward_op.register_fake
+def _(ten_in: torch.Tensor, ten_flow: torch.Tensor) -> torch.Tensor:
+    return torch.empty_like(ten_in)

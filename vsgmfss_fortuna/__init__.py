@@ -1,9 +1,9 @@
 from __future__ import annotations
 
+import hashlib
 import math
 import os
 import traceback
-from functools import partial
 from fractions import Fraction
 from threading import Lock
 
@@ -21,36 +21,130 @@ os.environ["CUDA_MODULE_LOADING"] = "LAZY"
 model_dir = os.path.join(os.path.dirname(os.path.realpath(__file__)), "models")
 
 
-# Torch-TensorRT creates its disk engine cache while parsing the backend
-# options. Set the default only during that call so each compiled instance
-# captures its own persistent cache directory.
-_trt_cache_lock = Lock()
+def _default_trt_cache_dir() -> str:
+    """Return a writable, persistent per-user cache directory."""
+    override = os.environ.get("GMFSS_FORTUNA_TRT_CACHE_DIR")
+    if override:
+        return os.path.abspath(os.path.expandvars(os.path.expanduser(override)))
+
+    if os.name == "nt":
+        base_dir = os.environ.get("LOCALAPPDATA") or os.path.expanduser("~")
+    else:
+        base_dir = os.environ.get("XDG_CACHE_HOME") or os.path.join(os.path.expanduser("~"), ".cache")
+
+    return os.path.join(base_dir, "GMFSS_Fortuna", "TensorRT")
 
 
-def _torch_tensorrt_backend_with_error_log(
-    gm, example_inputs, *, engine_cache_dir: str, **kwargs
-):
-    """Run Torch-TensorRT with a persistent per-model disk cache and log failures."""
+def _write_tensorrt_error_log(exc: BaseException) -> str:
+    log_dir = os.environ.get("TEMP", os.getcwd())
+    log_path = os.path.join(log_dir, "gmfss_fortuna_tensorrt_error.txt")
+    with open(log_path, "w", encoding="utf-8") as log_file:
+        log_file.write(f"Original exception: {type(exc).__name__}: {exc!r}\n\n")
+        log_file.write(traceback.format_exc())
+    return log_path
+
+
+def _model_weights_fingerprint(model_type: str) -> str:
+    weight_names = [
+        "flownet.pkl",
+        f"metric_{model_type}.pkl",
+        f"feat_{model_type}.pkl",
+        f"fusionnet_{model_type}.pkl",
+    ]
+    if model_type == "union":
+        weight_names.append("rife.pkl")
+
+    fingerprint = []
+    for name in weight_names:
+        path = os.path.join(model_dir, name)
+        stat = os.stat(path)
+        fingerprint.append(f"{name}:{stat.st_size}:{stat.st_mtime_ns}")
+    return hashlib.sha256("|".join(fingerprint).encode("utf-8")).hexdigest()[:16]
+
+
+def _load_or_compile_tensorrt_model(
+    module: torch.nn.Module,
+    example_inputs: tuple[torch.Tensor, torch.Tensor, torch.Tensor],
+    model_path: str,
+    engine_cache_dir: str,
+    trt_max_workspace_size: int,
+    trt_optimization_level: int,
+    trt_cache_size: int,
+) -> torch.nn.Module:
+    import torch_tensorrt
+
+    if os.path.isfile(model_path):
+        try:
+            return torch_tensorrt.load(model_path).module()
+        except Exception:
+            # A stale or incomplete artifact should not prevent rebuilding it.
+            pass
+
+    os.makedirs(engine_cache_dir, exist_ok=True)
+    timing_cache_path = os.path.join(engine_cache_dir, "timing_cache.bin")
+
     try:
-        from torch_tensorrt.dynamo import _defaults as trt_defaults
-        from torch_tensorrt.dynamo.backend.backends import torch_tensorrt_backend
+        # Torch-TensorRT's mapped-file guard assumes every non-meta, non-wrapper
+        # tensor exposes a real storage pointer. Recent PyTorch export builds can
+        # pass FakeTensor and FunctionalTensor values into this guard, for which
+        # untyped_storage().data_ptr() is intentionally unavailable. These
+        # synthetic tensors cannot refer to mmap-backed checkpoint storage, so
+        # exclude them while retaining the original check for real tensors.
+        from torch._subclasses.fake_tensor import is_fake
+        from torch_tensorrt.dynamo.tools import weight_mapping
+        from torch_tensorrt.dynamo.lowering.passes import _aten_lowering_pass
 
-        with _trt_cache_lock:
-            previous_cache_dir = trt_defaults.ENGINE_CACHE_DIR
-            try:
-                trt_defaults.ENGINE_CACHE_DIR = engine_cache_dir
-                return torch_tensorrt_backend(gm, example_inputs, **kwargs)
-            finally:
-                trt_defaults.ENGINE_CACHE_DIR = previous_cache_dir
+        original_weight_check = weight_mapping.raise_if_mapped_files_changed
+        original_lowering_check = _aten_lowering_pass.raise_if_mapped_files_changed
+
+        def _check_real_mapped_weights(tensors):
+            return original_weight_check(
+                tensor
+                for tensor in tensors
+                if not is_fake(tensor) and not torch._is_functional_tensor(tensor)
+            )
+
+        weight_mapping.raise_if_mapped_files_changed = _check_real_mapped_weights
+        _aten_lowering_pass.raise_if_mapped_files_changed = _check_real_mapped_weights
+        try:
+            compiled = torch_tensorrt.compile(
+                module,
+                ir="dynamo",
+                arg_inputs=example_inputs,
+                workspace_size=trt_max_workspace_size,
+                optimization_level=trt_optimization_level,
+                min_block_size=5,
+                immutable_weights=False,
+                cache_built_engines=False,
+                reuse_cached_engines=False,
+                engine_cache_dir=engine_cache_dir,
+                engine_cache_size=trt_cache_size,
+                timing_cache_path=timing_cache_path,
+            )
+        finally:
+            weight_mapping.raise_if_mapped_files_changed = original_weight_check
+            _aten_lowering_pass.raise_if_mapped_files_changed = original_lowering_check
+
+        # Large TensorRT engines can contain serialized constants larger than 4 GiB.
+        # Pickle protocol 2 (the torch.export default in this environment) cannot
+        # encode those strings; protocol 4 supports 64-bit lengths.
+        temporary_path = model_path + ".tmp.pt2"
+        torch_tensorrt.save(
+            compiled,
+            temporary_path,
+            arg_inputs=example_inputs,
+            pickle_protocol=4,
+        )
+        os.replace(temporary_path, model_path)
+        return compiled
     except BaseException as exc:
-        log_dir = os.environ.get("TEMP", os.getcwd())
-        log_path = os.path.join(log_dir, "gmfss_fortuna_tensorrt_error.txt")
-        with open(log_path, "w", encoding="utf-8") as log_file:
-            log_file.write(f"Original exception: {type(exc).__name__}: {exc!r}\n\n")
-            log_file.write(traceback.format_exc())
-        raise
+        log_path = _write_tensorrt_error_log(exc)
+        raise RuntimeError(
+            "GMFSS Fortuna AOT TensorRT compilation/serialization failed. "
+            f"See diagnostic log: {log_path}"
+        ) from exc
 
-@torch.inference_mode()
+
 def gmfss_fortuna(
     clip: vs.VideoNode,
     device_index: int | None = None,
@@ -58,7 +152,8 @@ def gmfss_fortuna(
     trt: bool = False,
     trt_max_workspace_size: int = 1 << 30,
     trt_optimization_level: int = 3,
-    trt_cache_dir: str = model_dir,
+    trt_cache_dir: str | None = None,
+    trt_cache_size: int = 10 * 1024**3,
     model: int = 0,
     factor_num: int = 2,
     factor_den: int = 1,
@@ -78,8 +173,9 @@ def gmfss_fortuna(
     :param trt:                     Use TensorRT for high-performance inference.
     :param trt_max_workspace_size:  Maximum workspace size for TensorRT engine.
     :param trt_optimization_level:  TensorRT builder optimization level (0-5).
-    :param trt_cache_dir:           Directory for TensorRT engine caches. Engines are built on first inference
-                                    and reused for matching model settings, input dimensions, precision, and GPU.
+    :param trt_cache_dir:           Directory for serialized TensorRT model artifacts. Defaults to the per-user cache directory;
+                                    GMFSS_FORTUNA_TRT_CACHE_DIR can override it.
+    :param trt_cache_size:          Maximum TensorRT engine-cache size in bytes (default: 10 GiB).
     :param model:                   Model to use.
                                     0 = base model
                                     1 = union model
@@ -109,6 +205,9 @@ def gmfss_fortuna(
 
     if trt_optimization_level not in range(6):
         raise vs.Error("gmfss_fortuna: trt_optimization_level must be between 0 and 5")
+
+    if trt_cache_size < 1:
+        raise vs.Error("gmfss_fortuna: trt_cache_size must be at least 1 byte")
 
     if num_streams < 1:
         raise vs.Error("gmfss_fortuna: num_streams must be at least 1")
@@ -161,45 +260,54 @@ def gmfss_fortuna(
     ph = math.ceil(clip.height / tmp) * tmp
 
     if trt:
-        # Importing Torch-TensorRT registers its torch.compile backend.
-        # The Dynamo backend replaces the removed torch_tensorrt.fx Lowerer.
+        import tensorrt
         import torch_tensorrt
 
         device_name = torch.cuda.get_device_name(device)
+        safe_device_name = "".join(
+            char if char.isalnum() or char in "._-" else "_" for char in device_name
+        )
+        compute_capability = "".join(str(value) for value in torch.cuda.get_device_capability(device))
         dimensions = f"{pw}x{ph}"
         precision = "fp16" if fp16 else "fp32"
+        cache_root = os.path.abspath(
+            os.path.expandvars(os.path.expanduser(trt_cache_dir or _default_trt_cache_dir()))
+        )
         cache_name = (
             f"gmfss_fortuna-{model_type}"
-            + f"_{device_name}"
+            + f"_{safe_device_name}"
+            + f"_cc-{compute_capability}"
             + f"_torch-{torch.__version__}"
             + f"_torchtrt-{torch_tensorrt.__version__}"
+            + f"_trt-{tensorrt.__version__}"
+            + f"_cuda-{torch.version.cuda or 'unknown'}"
             + f"_{dimensions}"
             + f"_{precision}"
             + f"_workspace-{trt_max_workspace_size}"
             + f"_optimization-{trt_optimization_level}"
             + f"_scale-{scale}"
             + f"_ensemble-{ensemble}"
+            + f"_weights-{_model_weights_fingerprint(model_type)}"
         )
-        engine_cache_dir = os.path.join(os.path.realpath(trt_cache_dir), cache_name)
-        os.makedirs(engine_cache_dir, exist_ok=True)
+        artifact_dir = os.path.join(cache_root, cache_name)
+        engine_cache_dir = os.path.join(artifact_dir, "engines")
+        model_path = os.path.join(artifact_dir, "gmfss_fortuna.ep")
+        os.makedirs(artifact_dir, exist_ok=True)
 
-        # Compilation is lazy: TensorRT partitions are built on the first
-        # inference call. Unsupported graph regions remain in regular PyTorch.
-        module = torch.compile(
+        # AOT compilation is explicit: build and serialize the fixed-shape
+        # model now, rather than waiting for the first encoded frame.
+        example_img = torch.zeros(
+            (1, 3, ph, pw), device=device, dtype=dtype
+        ).contiguous(memory_format=torch.channels_last)
+        example_timestep = torch.zeros((1,), device=device, dtype=dtype)
+        module = _load_or_compile_tensorrt_model(
             module,
-            backend=partial(
-                _torch_tensorrt_backend_with_error_log,
-                engine_cache_dir=engine_cache_dir,
-            ),
-            dynamic=False,
-            options={
-                "workspace_size": trt_max_workspace_size,
-                "optimization_level": trt_optimization_level,
-                "min_block_size": 5,
-                "cache_built_engines": True,
-                "reuse_cached_engines": True,
-                "timing_cache_path": os.path.join(engine_cache_dir, "timing_cache.bin"),
-            },
+            (example_img, example_img, example_timestep),
+            model_path,
+            engine_cache_dir,
+            trt_max_workspace_size,
+            trt_optimization_level,
+            trt_cache_size,
         )
 
     if fps_num is not None and fps_den is not None:
