@@ -39,7 +39,7 @@ def _write_tensorrt_error_log(exc: BaseException) -> str:
     log_dir = os.environ.get("TEMP", os.getcwd())
     log_path = os.path.join(log_dir, "gmfss_fortuna_tensorrt_error.txt")
     with open(log_path, "w", encoding="utf-8") as log_file:
-        log_file.write(f"Original exception: {type(exc).__name__}: {exc!r}\n\n")
+        log_file.write(f"Original exception: {type(exc).__name__}: {exc!r}\\n\\n")
         log_file.write(traceback.format_exc())
     return log_path
 
@@ -386,14 +386,41 @@ def frames_are_similar(
     tolerance: float,
     stride: int,
 ) -> bool:
-    """Compare a sparse RGB sample; threshold is the fraction of similar pixels."""
-    planes0 = [np.asarray(frame0[plane])[::stride, ::stride] for plane in range(3)]
-    planes1 = [np.asarray(frame1[plane])[::stride, ::stride] for plane in range(3)]
-    sample0 = np.stack(planes0, axis=-1).astype(np.float32, copy=False)
-    sample1 = np.stack(planes1, axis=-1).astype(np.float32, copy=False)
-    per_pixel_difference = np.max(np.abs(sample0 - sample1), axis=-1)
-    similarity = np.count_nonzero(per_pixel_difference <= tolerance) / per_pixel_difference.size
-    return similarity >= threshold
+    """Compare sampled RGB pixels in bounded row chunks to limit temporary memory."""
+    planes0 = [np.asarray(frame0[plane]) for plane in range(3)]
+    planes1 = [np.asarray(frame1[plane]) for plane in range(3)]
+
+    height = planes0[0].shape[0]
+    width = planes0[0].shape[1]
+    sampled_width = (width + stride - 1) // stride
+    sampled_height = (height + stride - 1) // stride
+    total_pixels = sampled_width * sampled_height
+    if total_pixels == 0:
+        return False
+
+    similar_pixels = 0
+    chunk_rows = 64
+    for y in range(0, height, stride * chunk_rows):
+        y_end = min(y + stride * chunk_rows, height)
+        sample0 = planes0[0][y:y_end:stride, ::stride]
+        sample1 = planes1[0][y:y_end:stride, ::stride]
+        similar = np.less_equal(np.abs(sample0.astype(np.float32) - sample1.astype(np.float32)), tolerance)
+
+        for plane in (1, 2):
+            sample0 = planes0[plane][y:y_end:stride, ::stride]
+            sample1 = planes1[plane][y:y_end:stride, ::stride]
+            np.logical_and(
+                similar,
+                np.less_equal(
+                    np.abs(sample0.astype(np.float32) - sample1.astype(np.float32)),
+                    tolerance,
+                ),
+                out=similar,
+            )
+
+        similar_pixels += np.count_nonzero(similar)
+
+    return similar_pixels / total_pixels >= threshold
 
 
 def blend_frames(
@@ -401,17 +428,24 @@ def blend_frames(
     frame1: vs.VideoFrame,
     timestep: float,
 ) -> vs.VideoFrame:
-    """Create a linear-light-value blend in the clip's existing RGB representation."""
+    """Blend frames in bounded row chunks to avoid full-frame float32 temporaries."""
     output = frame0.copy()
+    weight0 = 1.0 - timestep
+    weight1 = timestep
+    chunk_rows = 64
+
     for plane in range(3):
         source0 = np.asarray(frame0[plane])
         source1 = np.asarray(frame1[plane])
         destination = np.asarray(output[plane])
-        blended = (
-            source0.astype(np.float32) * (1.0 - timestep)
-            + source1.astype(np.float32) * timestep
-        )
-        np.copyto(destination, blended, casting="unsafe")
+
+        for y in range(0, source0.shape[0], chunk_rows):
+            y_end = min(y + chunk_rows, source0.shape[0])
+            blended = source0[y:y_end].astype(np.float32)
+            blended *= weight0
+            blended += source1[y:y_end].astype(np.float32) * weight1
+            np.copyto(destination[y:y_end], blended, casting="unsafe")
+
     return output
 
 
