@@ -336,6 +336,9 @@ def gmfss_fortuna(
 
     index = -1
     index_lock = Lock()
+    # VapourSynth can call ModifyFrame concurrently. Keep all NumPy access to
+    # VapourSynth-owned frame planes in the fast-static path serialized.
+    static_lock = Lock()
 
     @torch.inference_mode()
     def inference(n: int, f: list[vs.VideoFrame]) -> vs.VideoFrame:
@@ -344,10 +347,12 @@ def gmfss_fortuna(
         if remainder == 0 or (sc and f[0].props.get("_SceneChangeNext")):
             return f[0]
 
-        if fast_static and frames_are_similar(
-            f[0], f[1], similarity_threshold, similarity_tolerance, detection_stride
-        ):
-            return blend_frames(f[0], f[1], remainder / factor_num)
+        if fast_static:
+            with static_lock:
+                if frames_are_similar(
+                    f[0], f[1], similarity_threshold, similarity_tolerance, detection_stride
+                ):
+                    return blend_frames(f[0], f[1], remainder / factor_num)
 
         nonlocal index
         with index_lock:
@@ -423,34 +428,30 @@ def frames_are_similar(
     return similar_pixels / total_pixels >= threshold
 
 
-blend_lock = Lock()
-
-
 def blend_frames(
     frame0: vs.VideoFrame,
     frame1: vs.VideoFrame,
     timestep: float,
 ) -> vs.VideoFrame:
-    """Blend frames serially in bounded row chunks to avoid concurrent frame-buffer access."""
-    with blend_lock:
-        output = frame0.copy()
-        weight0 = 1.0 - timestep
-        weight1 = timestep
-        chunk_rows = 64
+    """Blend frames in bounded row chunks; caller holds the per-filter static lock."""
+    output = frame0.copy()
+    weight0 = 1.0 - timestep
+    weight1 = timestep
+    chunk_rows = 64
 
-        for plane in range(3):
-            source0 = np.asarray(frame0[plane])
-            source1 = np.asarray(frame1[plane])
-            destination = np.asarray(output[plane])
+    for plane in range(3):
+        source0 = np.asarray(frame0[plane])
+        source1 = np.asarray(frame1[plane])
+        destination = np.asarray(output[plane])
 
-            for y in range(0, source0.shape[0], chunk_rows):
-                y_end = min(y + chunk_rows, source0.shape[0])
-                blended = source0[y:y_end].astype(np.float32)
-                blended *= weight0
-                blended += source1[y:y_end].astype(np.float32) * weight1
-                np.copyto(destination[y:y_end], blended, casting="unsafe")
+        for y in range(0, source0.shape[0], chunk_rows):
+            y_end = min(y + chunk_rows, source0.shape[0])
+            blended = source0[y:y_end].astype(np.float32)
+            blended *= weight0
+            blended += source1[y:y_end].astype(np.float32) * weight1
+            np.copyto(destination[y:y_end], blended, casting="unsafe")
 
-        return output
+    return output
 
 
 def sc_detect(clip: vs.VideoNode, threshold: float) -> vs.VideoNode:
