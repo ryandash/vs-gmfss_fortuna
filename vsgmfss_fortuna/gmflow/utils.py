@@ -1,3 +1,5 @@
+from functools import lru_cache
+
 import torch
 
 from .position import PositionEmbeddingSine
@@ -64,23 +66,34 @@ def normalize_img(img0, img1):
     return img0, img1
 
 
-def feature_add_position(feature0, feature1, attn_splits, feature_channels):
-    pos_enc = PositionEmbeddingSine(num_pos_feats=feature_channels // 2)
+@lru_cache(maxsize=32)
+def _cached_position_embedding(height, width, feature_channels, device, dtype):
+    reference = torch.empty(
+        (1, feature_channels, height, width),
+        device=torch.device(device),
+        dtype=dtype,
+    )
+    position = PositionEmbeddingSine(num_pos_feats=feature_channels // 2)(reference)
+    return position.detach()
 
-    if attn_splits > 1:  # add position in splited window
+
+def feature_add_position(feature0, feature1, attn_splits, feature_channels):
+    if attn_splits > 1:  # add position in split windows
         feature0_splits = split_feature(feature0, num_splits=attn_splits)
         feature1_splits = split_feature(feature1, num_splits=attn_splits)
-
-        position = pos_enc(feature0_splits)
-
+        position = _cached_position_embedding(
+            feature0_splits.shape[-2], feature0_splits.shape[-1],
+            feature_channels, str(feature0.device), feature0.dtype,
+        )
         feature0_splits = feature0_splits + position
         feature1_splits = feature1_splits + position
-
         feature0 = merge_splits(feature0_splits, num_splits=attn_splits)
         feature1 = merge_splits(feature1_splits, num_splits=attn_splits)
     else:
-        position = pos_enc(feature0)
-
+        position = _cached_position_embedding(
+            feature0.shape[-2], feature0.shape[-1],
+            feature_channels, str(feature0.device), feature0.dtype,
+        )
         feature0 = feature0 + position
         feature1 = feature1 + position
 
