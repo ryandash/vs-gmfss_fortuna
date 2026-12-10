@@ -256,7 +256,10 @@ def softsplat(tenIn:torch.Tensor, tenFlow:torch.Tensor, tenMetric:torch.Tensor, 
         tenIn = torch.cat([tenIn * tenMetric, tenMetric], 1)
 
     elif strMode.split('-')[0] == 'soft':
-        tenIn = torch.cat([tenIn * tenMetric.exp(), tenMetric.exp()], 1)
+        # Reuse the exponentiated metric for both the weighted input and weight
+        # channel instead of launching the same elementwise exp twice.
+        tenMetricExp = tenMetric.exp()
+        tenIn = torch.cat([tenIn * tenMetricExp, tenMetricExp], 1)
 
     # end
 
