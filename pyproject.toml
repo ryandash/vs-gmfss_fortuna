@@ -23,14 +23,18 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-# CUDA runtime without TensorRT. Install a PyTorch build matching the local CUDA runtime separately.
+# CUDA inference without TensorRT.
 cuda = [
+  "torch",
   "cupy-cuda12x>=14.2.0"
 ]
-# CUDA runtime plus TensorRT. Torch-TensorRT must match the installed PyTorch/TensorRT build.
+# CUDA inference with TensorRT. These dependencies are listed here as well
+# because extras are independent; installing [tensorrt] does not imply [cuda].
 tensorrt = [
+  "torch",
   "cupy-cuda12x>=14.2.0",
-  "tensorrt>=11.5.0"
+  "tensorrt>=11.5.0",
+  "torch-tensorrt"
 ]
 
 [project.urls]
