@@ -10,19 +10,19 @@ The package provides two optional dependency groups:
 
 NumPy and VapourSynth are installed as regular project dependencies. Installing either optional group automatically installs its required PyTorch packages. PyTorch and Torch-TensorRT wheels are platform-, CUDA-, and version-sensitive, so pip selects compatible packages available from the configured package indexes. Nightly or vendor-specific builds may require an additional package index or manual version selection.
 
-Install the project with one of these extras:
+Install the CUDA extra directly from the `ryandash/vs-gmfss_fortuna` GitHub repository:
 
 ```bash
-pip install "vsgmfss_fortuna[cuda]"
+pip install "vsgmfss_fortuna[cuda] @ git+https://github.com/ryandash/vs-gmfss_fortuna.git@master"
 ```
 
 For TensorRT mode:
 
 ```bash
-pip install "vsgmfss_fortuna[tensorrt]"
+pip install "vsgmfss_fortuna[tensorrt] @ git+https://github.com/ryandash/vs-gmfss_fortuna.git@master"
 ```
 
-If installing from a Git checkout, replace the package name above with `.` (for example, `pip install ".[cuda]"` or `pip install ".[tensorrt]"`).
+If installing from a local Git checkout, use `pip install ".[cuda]"` or `pip install ".[tensorrt]"` from the repository directory.
 
 The TensorRT extra installs both the Python TensorRT package and Torch-TensorRT. Their versions must be compatible with the installed PyTorch and CUDA runtime. If you use nightly or vendor-specific builds, check the resolver's proposed changes before accepting an installation; pip may replace an existing build to satisfy the declared dependencies.
 
@@ -35,13 +35,13 @@ For ease of installation on Windows, you can download the 7z file on [Releases](
 For the standard CUDA path:
 
 ```bash
-pip install -U "vsgmfss_fortuna[cuda]"
+pip install -U "vsgmfss_fortuna[cuda] @ git+https://github.com/ryandash/vs-gmfss_fortuna.git@master"
 ```
 
 For the TensorRT path:
 
 ```bash
-pip install -U "vsgmfss_fortuna[tensorrt]"
+pip install -U "vsgmfss_fortuna[tensorrt] @ git+https://github.com/ryandash/vs-gmfss_fortuna.git@master"
 ```
 
 
