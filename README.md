@@ -57,7 +57,7 @@ from vsgmfss_fortuna import gmfss_fortuna
 
 clip = gmfss_fortuna(
     clip,
-    trt=True,
+    trt=False,  # Set trt=True to enable TensorRT. See __init__.py for parameter descriptions.
     model=1,
     scale=1.0,
     sc=True,
