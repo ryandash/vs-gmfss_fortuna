@@ -369,12 +369,37 @@ def sc_detect(clip: vs.VideoNode, threshold: float) -> vs.VideoNode:
 
 
 def frame_to_tensor(frame: vs.VideoFrame, device: torch.device) -> torch.Tensor:
-    array = np.stack([np.asarray(frame[plane]) for plane in range(frame.format.num_planes)])
-    return torch.from_numpy(array).unsqueeze(0).to(device, memory_format=torch.channels_last).clamp(0.0, 1.0)
+    # Copy VapourSynth's pageable frame planes directly into pinned host memory.
+    # This avoids the intermediate np.stack allocation and permits an asynchronous
+    # host-to-device transfer on the inference stream.
+    planes = [np.asarray(frame[plane]) for plane in range(frame.format.num_planes)]
+    host = torch.empty(
+        (1, frame.format.num_planes, frame.height, frame.width),
+        dtype=torch.from_numpy(planes[0]).dtype,
+        pin_memory=True,
+    )
+    for plane, source in enumerate(planes):
+        np.copyto(host[0, plane].numpy(), source)
+
+    return host.to(
+        device,
+        non_blocking=True,
+        memory_format=torch.channels_last,
+    ).clamp_(0.0, 1.0)
 
 
 def tensor_to_frame(tensor: torch.Tensor, frame: vs.VideoFrame) -> vs.VideoFrame:
-    array = tensor.squeeze(0).detach().cpu().numpy()
+    # Stage the result in pinned memory so the device-to-host copy can be queued
+    # asynchronously, then synchronize before VapourSynth reads the CPU buffer.
+    host = torch.empty(
+        tensor.shape,
+        dtype=tensor.dtype,
+        device="cpu",
+        pin_memory=True,
+    )
+    host.copy_(tensor.detach(), non_blocking=True)
+    torch.cuda.current_stream(tensor.device).synchronize()
+    array = host.squeeze(0).numpy()
     for plane in range(frame.format.num_planes):
         np.copyto(np.asarray(frame[plane]), array[plane, :, :])
     return frame
