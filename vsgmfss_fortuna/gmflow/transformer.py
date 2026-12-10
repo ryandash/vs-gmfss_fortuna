@@ -1,5 +1,3 @@
-from functools import lru_cache
-
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
@@ -21,7 +19,6 @@ def single_head_full_attention(q, k, v):
     return torch.matmul(attn, v)
 
 
-@lru_cache(maxsize=32)
 def generate_shift_window_attn_mask(input_resolution, window_size_h, window_size_w,
                                     shift_size_h, shift_size_w, device=torch.device('cuda')):
     # Ref: https://github.com/microsoft/Swin-Transformer/blob/main/models/swin_transformer.py
