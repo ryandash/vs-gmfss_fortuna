@@ -3,7 +3,6 @@ from __future__ import annotations
 import math
 import os
 import traceback
-from functools import partial
 from fractions import Fraction
 from threading import Lock
 
