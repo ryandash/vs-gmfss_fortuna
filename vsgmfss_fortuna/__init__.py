@@ -151,10 +151,10 @@ def gmfss_fortuna(
     num_streams: int = 1,
     trt: bool = False,
     trt_max_workspace_size: int = 1 << 30,
-    trt_optimization_level: int = 3,
+    trt_optimization_level: int = 5,
     trt_cache_dir: str | None = None,
     trt_cache_size: int = 10 * 1024**3,
-    model: int = 0,
+    model: int = 1,
     factor_num: int = 2,
     factor_den: int = 1,
     fps_num: int | None = None,
@@ -336,10 +336,6 @@ def gmfss_fortuna(
 
     index = -1
     index_lock = Lock()
-    # VapourSynth can call ModifyFrame concurrently. Keep all NumPy access to
-    # VapourSynth-owned frame planes in the fast-static path serialized.
-    static_lock = Lock()
-
     @torch.inference_mode()
     def inference(n: int, f: list[vs.VideoFrame]) -> vs.VideoFrame:
         remainder = n * factor_den % factor_num
@@ -348,11 +344,10 @@ def gmfss_fortuna(
             return f[0]
 
         if fast_static:
-            with static_lock:
-                if frames_are_similar(
-                    f[0], f[1], similarity_threshold, similarity_tolerance, detection_stride
-                ):
-                    return blend_frames(f[0], f[1], remainder / factor_num)
+            if frames_are_similar(
+                f[0], f[1], similarity_threshold, similarity_tolerance, detection_stride
+            ):
+                return blend_frames(f[0], f[1], remainder / factor_num)
 
         nonlocal index
         with index_lock:
@@ -381,7 +376,7 @@ def gmfss_fortuna(
     if factor_den > 1:
         clip1 = clip1.std.SelectEvery(cycle=factor_den, offsets=0)
 
-    return clip0.std.FrameEval(lambda n: clip0.std.ModifyFrame([clip0, clip1], inference), clip_src=[clip0, clip1])
+    return clip0.std.ModifyFrame([clip0, clip1], inference)
 
 
 def frames_are_similar(
@@ -433,7 +428,7 @@ def blend_frames(
     frame1: vs.VideoFrame,
     timestep: float,
 ) -> vs.VideoFrame:
-    """Blend frames in bounded row chunks; caller holds the per-filter static lock."""
+    """Blend frames in bounded row chunks into a new VapourSynth frame."""
     output = frame0.copy()
     weight0 = 1.0 - timestep
     weight1 = timestep
