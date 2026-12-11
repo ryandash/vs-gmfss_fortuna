@@ -7,34 +7,35 @@ name = "vsgmfss_fortuna"
 version = "1.0.0"
 description = "GMFSS_Fortuna function for VapourSynth"
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.13"
 license = {file = "LICENSE"}
 authors = [{name = "HolyWu", email = "holywu@gmail.com"}]
 keywords = ["GMFSS_Fortuna", "VapourSynth"]
 classifiers = [
-  "License :: OSI Approved :: MIT License",
-  "Operating System :: OS Independent",
-  "Programming Language :: Python :: 3.10",
-  "Topic :: Multimedia :: Video"
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3.10",
+    "Topic :: Multimedia :: Video"
 ]
+
 dependencies = [
-  "numpy>=2.5.5",
-  "VapourSynth>=82"
+    "numpy>=2.5.5",
+    "VapourSynth>=82"
 ]
 
 [project.optional-dependencies]
 # CUDA inference without TensorRT.
 cuda = [
-  "torch",
-  "cupy-cuda12x>=14.2.0"
+    "torch",
+    "cupy-cuda13x>=14.2.0"
 ]
-# CUDA inference with TensorRT. These dependencies are listed here as well
-# because extras are independent; installing [tensorrt] does not imply [cuda].
+
+# CUDA inference with TensorRT.
 tensorrt = [
-  "torch",
-  "cupy-cuda12x>=14.2.0",
-  "tensorrt>=11.5.0",
-  "torch-tensorrt"
+    "torch",
+    "cupy-cuda13x>=14.2.0",
+    "tensorrt>=11.5.0",
+    "torch-tensorrt"
 ]
 
 [project.urls]
